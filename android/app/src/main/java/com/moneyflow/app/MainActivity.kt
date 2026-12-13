@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
 import android.text.TextUtils
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -24,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : AppCompatActivity() {
@@ -48,8 +51,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        webView = WebView(this)
+        webView = WebView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
         setContentView(webView)
+        applySystemBars(false)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .setDomain("appassets.androidplatform.net")
@@ -130,12 +136,36 @@ class MainActivity : AppCompatActivity() {
         })
 
         handleShareIntent(intent)
-        webView.loadUrl("https://appassets.androidplatform.net/index.html")
+        webView.loadUrl(buildStartUrl(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShareIntent(intent)
+        val action = intent.getStringExtra("route_action")
+        if (!action.isNullOrBlank()) {
+            webView.evaluateJavascript("window.__onAndroidShortcut && window.__onAndroidShortcut('$action');", null)
+        }
+    }
+
+    private fun buildStartUrl(intent: Intent?): String {
+        return when (intent?.getStringExtra("route_action")) {
+            "expense" -> "https://appassets.androidplatform.net/index.html?shortcut=expense"
+            "income" -> "https://appassets.androidplatform.net/index.html?shortcut=income"
+            "transfer" -> "https://appassets.androidplatform.net/index.html?shortcut=transfer"
+            "capture" -> "https://appassets.androidplatform.net/index.html?shortcut=capture"
+            else -> "https://appassets.androidplatform.net/index.html"
+        }
+    }
+
+    private fun applySystemBars(isDark: Boolean) {
+        val bg = if (isDark) Color.parseColor("#0E1217") else Color.parseColor("#F3F5F8")
+        val navBg = if (isDark) Color.parseColor("#161C24") else Color.parseColor("#FFFFFF")
+        window.statusBarColor = bg
+        window.navigationBarColor = navBg
+        val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+        ctrl.isAppearanceLightStatusBars = !isDark
+        ctrl.isAppearanceLightNavigationBars = !isDark
     }
 
     override fun onResume() {
@@ -345,6 +375,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "2.0.0"
+        fun setSystemBarsTheme(isDark: Boolean) {
+            runOnUiThread {
+                applySystemBars(isDark)
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersion(): String = "2.1.0"
     }
 }

@@ -16,6 +16,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { db } from '@/db/db'
 import { createSnapshot } from '@/services/exportService'
 import { currentMonthKey, daysInMonth, formatFriendlyDate, todayKey, weekdayOf } from '@/utils/date'
+import { hapticSuccess, hapticTap } from '@/utils/haptic'
 import { formatCents, sumCents } from '@/utils/money'
 import type { Category, DateKey, Transaction, TransactionType } from '@/types/models'
 
@@ -51,6 +52,89 @@ const selectedIds = ref<Set<string>>(new Set())
 const batchCategoryId = ref('')
 const batchDeleteConfirm = ref(false)
 const batchBusy = ref(false)
+
+/** 列表左滑快捷操作（再来一笔 / 1 秒撤销删除） */
+const swipedTxId = ref<string | null>(null)
+let touchStartX = 0
+let touchStartY = 0
+
+function onRowTouchStart(e: TouchEvent): void {
+  if (batchMode.value) return
+  touchStartX = e.touches[0]?.clientX ?? 0
+  touchStartY = e.touches[0]?.clientY ?? 0
+}
+
+function onRowTouchEnd(txId: string, e: TouchEvent): void {
+  if (batchMode.value) return
+  const dx = (e.changedTouches[0]?.clientX ?? touchStartX) - touchStartX
+  const dy = Math.abs((e.changedTouches[0]?.clientY ?? touchStartY) - touchStartY)
+  if (dy > 40) return
+  if (dx < -48) {
+    hapticTap(10)
+    swipedTxId.value = txId
+  } else if (dx > 32 && swipedTxId.value === txId) {
+    swipedTxId.value = null
+  }
+}
+
+async function quickDuplicateTx(tx: Transaction): Promise<void> {
+  swipedTxId.value = null
+  hapticSuccess()
+  await transactionStore.create({
+    type: tx.type,
+    amountCents: tx.amountCents,
+    categoryId: tx.type === 'transfer' ? null : tx.categoryId,
+    accountId: tx.accountId,
+    toAccountId: tx.type === 'transfer' ? tx.toAccountId ?? null : null,
+    date: todayKey(),
+    note: tx.note,
+    budgetImpact: tx.type === 'expense' ? tx.budgetImpact : false,
+  })
+  await Promise.all([transactionStore.refresh(), budgetStore.refresh(), accountStore.load()])
+  uiStore.bumpDataVersion()
+  uiStore.showToast(`已再记一笔「${tx.note || categoryMap.value[tx.categoryId ?? '']?.name || '账单'}」`)
+}
+
+async function quickDeleteTx(tx: Transaction): Promise<void> {
+  swipedTxId.value = null
+  hapticTap(14)
+  const backup = {
+    type: tx.type,
+    amountCents: tx.amountCents,
+    categoryId: tx.categoryId ?? null,
+    accountId: tx.accountId,
+    toAccountId: tx.toAccountId ?? null,
+    date: tx.date,
+    time: tx.time ?? null,
+    note: tx.note,
+    budgetImpact: tx.budgetImpact,
+  }
+  await transactionStore.remove(tx.id)
+  await Promise.all([
+    transactionStore.refresh(),
+    budgetStore.refresh(),
+    accountStore.load(),
+    globalSearch.value ? loadAllHistory() : Promise.resolve(),
+  ])
+  uiStore.bumpDataVersion()
+  const label = tx.note || categoryMap.value[tx.categoryId ?? '']?.name || '账单'
+  uiStore.showToast(`已删除「${label}」`, {
+    tone: 'warning',
+    duration: 5000,
+    actionLabel: '撤销',
+    onAction: async () => {
+      await transactionStore.create(backup)
+      await Promise.all([
+        transactionStore.refresh(),
+        budgetStore.refresh(),
+        accountStore.load(),
+        globalSearch.value ? loadAllHistory() : Promise.resolve(),
+      ])
+      uiStore.bumpDataVersion()
+      uiStore.showToast('已恢复')
+    },
+  })
+}
 
 /** CSV 导入弹层 */
 const csvImportOpen = ref(false)
@@ -628,12 +712,25 @@ onMounted(async () => {
             </span>
           </header>
           <ul class="tx-card-list">
-            <li v-for="tx in group.items" :key="tx.id">
+            <li
+              v-for="tx in group.items"
+              :key="tx.id"
+              class="swipe-row"
+              :class="{ 'is-swiped': !batchMode && swipedTxId === tx.id }"
+              @touchstart.passive="onRowTouchStart"
+              @touchend="onRowTouchEnd(tx.id, $event)"
+            >
               <button
                 type="button"
                 class="list-item tx-row-item"
                 :class="{ 'is-selected': batchMode && selectedIds.has(tx.id) }"
-                @click="batchMode ? toggleRowSelect(tx.id) : uiStore.openEditTransaction(tx)"
+                @click="
+                  batchMode
+                    ? toggleRowSelect(tx.id)
+                    : swipedTxId === tx.id
+                      ? (swipedTxId = null)
+                      : uiStore.openEditTransaction(tx)
+                "
               >
                 <input
                   v-if="batchMode"
@@ -689,6 +786,14 @@ onMounted(async () => {
                   {{ tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '-' }}{{ fmt(tx.amountCents, false) }}
                 </span>
               </button>
+              <div v-if="!batchMode" class="swipe-actions">
+                <button type="button" class="swipe-btn swipe-btn--dup" @click.stop="quickDuplicateTx(tx)">
+                  再来一笔
+                </button>
+                <button type="button" class="swipe-btn swipe-btn--del" @click.stop="quickDeleteTx(tx)">
+                  删除
+                </button>
+              </div>
             </li>
           </ul>
         </section>
@@ -1112,5 +1217,49 @@ onMounted(async () => {
 
 .amount-transfer {
   color: var(--color-transfer);
+}
+
+/* 左滑快捷操作 */
+.swipe-row {
+  position: relative;
+  overflow: hidden;
+}
+
+.swipe-row .tx-row-item {
+  position: relative;
+  z-index: 1;
+  background: var(--color-card);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background var(--transition-fast);
+}
+
+.swipe-row.is-swiped .tx-row-item {
+  transform: translateX(-132px);
+}
+
+.swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 132px;
+  display: grid;
+  grid-template-columns: 74px 58px;
+}
+
+.swipe-btn {
+  height: 100%;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+
+.swipe-btn--dup {
+  background: var(--color-transfer);
+}
+
+.swipe-btn--del {
+  background: var(--color-danger);
 }
 </style>

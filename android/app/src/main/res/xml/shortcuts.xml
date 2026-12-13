@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_expense"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_expense"
+        android:shortcutLongLabel="@string/shortcut_expense">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.moneyflow.app"
+            android:targetClass="com.moneyflow.app.MainActivity">
+            <extra android:name="route_action" android:value="expense" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_income"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_income"
+        android:shortcutLongLabel="@string/shortcut_income">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.moneyflow.app"
+            android:targetClass="com.moneyflow.app.MainActivity">
+            <extra android:name="route_action" android:value="income" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_transfer"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_transfer"
+        android:shortcutLongLabel="@string/shortcut_transfer">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.moneyflow.app"
+            android:targetClass="com.moneyflow.app.MainActivity">
+            <extra android:name="route_action" android:value="transfer" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_capture"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_capture"
+        android:shortcutLongLabel="@string/shortcut_capture">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.moneyflow.app"
+            android:targetClass="com.moneyflow.app.MainActivity">
+            <extra android:name="route_action" android:value="capture" />
+        </intent>
+    </shortcut>
+</shortcuts>

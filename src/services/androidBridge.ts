@@ -37,6 +37,7 @@ export interface MoneyFlowNativeBridge {
   openNotificationAccessSettings(): void
   drainPendingPayments(): string
   scanRecentBankSms?(days: number): string
+  setSystemBarsTheme?(isDark: boolean): void
   getPendingCount(): number
   getAppVersion(): string
 }
@@ -53,6 +54,7 @@ declare global {
   interface Window {
     MoneyFlowNative?: MoneyFlowNativeBridge
     __onAndroidPaymentCaptured?: () => void
+    __onAndroidShortcut?: (action: string) => void
   }
 }
 
@@ -97,6 +99,14 @@ export function getNativeCaptureStatus(): NativeCaptureStatus {
 export function requestAndroidBatteryExemption(): void {
   try {
     window.MoneyFlowNative?.requestIgnoreBatteryOptimizations?.()
+  } catch {
+    // ignore
+  }
+}
+
+export function syncAndroidSystemBars(isDark: boolean): void {
+  try {
+    window.MoneyFlowNative?.setSystemBarsTheme?.(isDark)
   } catch {
     // ignore
   }

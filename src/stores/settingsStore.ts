@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { db } from '@/db/db'
 import { DEFAULT_SETTINGS, ensureSeeded } from '@/db/seed'
 import { toPlain } from '@/utils/plain'
+import { syncAndroidSystemBars } from '@/services/androidBridge'
 import type { AppSettings, Category, ThemeMode } from '@/types/models'
 
 function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
@@ -28,7 +29,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const currencySymbol = computed(() => settings.value.currencySymbol || '¥')
 
   function applyTheme(): void {
-    document.documentElement.dataset.theme = resolveTheme(settings.value.theme)
+    const resolved = resolveTheme(settings.value.theme)
+    document.documentElement.dataset.theme = resolved
+    syncAndroidSystemBars(resolved === 'dark')
   }
 
   async function reload(): Promise<void> {

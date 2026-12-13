@@ -32,6 +32,8 @@ import {
 } from '@/services/androidBridge'
 import { getFinancialDiagnostics, type FinancialDiagnostics } from '@/services/intelligenceService'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
+import { setMonthlyBudget } from '@/services/budgetService'
+import { hapticSuccess, hapticTap } from '@/utils/haptic'
 import { isDemoLoaded } from '@/services/demoService'
 import { exportBackupToFile, getLastBackupAt } from '@/services/exportService'
 import { db } from '@/db/db'
@@ -480,7 +482,45 @@ async function loadSummaryInsight(): Promise<void> {
   diagnostics.value = diag
 }
 
+const quickBudgetOpen = ref(false)
+const quickBudgetBusy = ref(false)
+
+async function applyQuickBudget(yuan: number): Promise<void> {
+  if (quickBudgetBusy.value) return
+  quickBudgetBusy.value = true
+  try {
+    const targetMonth = budgetStore.month || currentMonthKey()
+    await setMonthlyBudget(targetMonth, yuan * 100, settingsStore.settings.weekStart)
+    await Promise.all([budgetStore.refresh(), loadSummaryInsight()])
+    hapticSuccess()
+    quickBudgetOpen.value = false
+    uiStore.showToast(`本月预算已设为 ${formatCents(yuan * 100, { symbol: symbol.value })}（已自动分配周预算）`)
+  } finally {
+    quickBudgetBusy.value = false
+  }
+}
+
+async function copySummaryBrief(): Promise<void> {
+  if (!summaryInsight.value) return
+  hapticTap(10)
+  const lines = [
+    `【Money Flow · ${summaryInsight.value.label}财务简报】`,
+    summaryInsight.value.headline,
+    ...summaryInsight.value.bullets.map((b) => `· ${b}`),
+  ]
+  if (diagnostics.value) {
+    lines.push(`· 财务健康分：${diagnostics.value.health.score} 分（${diagnostics.value.health.grade}）`)
+  }
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    uiStore.showToast('已复制财务简报，可直接粘贴分享')
+  } catch {
+    uiStore.showToast('当前浏览器不支持自动复制', { tone: 'warning' })
+  }
+}
+
 async function selectSummaryPeriod(period: SummaryPeriod): Promise<void> {
+  hapticTap(8)
   summaryPeriod.value = period
   await loadSummaryInsight()
 }
@@ -871,9 +911,26 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <RouterLink v-if="!hasBudget" to="/budget" class="link-btn" style="text-align: center">
-          去设置本月预算
-        </RouterLink>
+        <div v-if="!hasBudget" class="quick-budget-wrap">
+          <div class="row row--between">
+            <button type="button" class="link-btn" @click="quickBudgetOpen = !quickBudgetOpen">
+              {{ quickBudgetOpen ? '收起快捷预算' : '⚡ 一键设本月预算' }}
+            </button>
+            <RouterLink to="/budget" class="muted text-small">自定义预算 ›</RouterLink>
+          </div>
+          <div v-if="quickBudgetOpen" class="quick-budget-pills">
+            <button
+              v-for="yuan in [3000, 5000, 8000, 10000]"
+              :key="yuan"
+              type="button"
+              class="qb-pill money"
+              :disabled="quickBudgetBusy"
+              @click="applyQuickBudget(yuan)"
+            >
+              {{ symbol }}{{ yuan.toLocaleString() }}
+            </button>
+          </div>
+        </div>
 
         <div class="assets-row">
           <button type="button" class="assets-btn muted text-small" @click="balanceSheetOpen = true">
@@ -951,9 +1008,12 @@ onBeforeUnmount(() => {
 
         <div class="insight-foot">
           <button type="button" class="link-btn" @click="uiStore.openAutoCapture('parse')">
-            一键识账 / 导入支付宝微信账单 ›
+            一键识账 / 导入账单 ›
           </button>
-          <RouterLink to="/statistics" class="link-btn">更多报表</RouterLink>
+          <div class="row" style="gap: 12px">
+            <button type="button" class="link-btn" @click="copySummaryBrief">复制简报</button>
+            <RouterLink to="/statistics" class="link-btn">深度诊断</RouterLink>
+          </div>
         </div>
       </div>
 
@@ -1606,6 +1666,32 @@ onBeforeUnmount(() => {
 
 .btn--transfer:hover {
   background: color-mix(in srgb, var(--color-transfer) 18%, var(--color-card));
+}
+
+.quick-budget-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.quick-budget-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.qb-pill {
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+.qb-pill:hover {
+  background: var(--color-primary);
+  color: #fff;
 }
 
 .assets-row {

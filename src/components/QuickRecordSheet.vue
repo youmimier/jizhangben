@@ -16,6 +16,7 @@ import { formatCents, toYuanString } from '@/utils/money'
 import { applyKeypadKey, evaluateAmountExpression } from '@/utils/expression'
 import { matchCategoryByText } from '@/utils/smartInput'
 import { parsePaymentNotification, saveAutoRule } from '@/services/autoCaptureService'
+import { hapticSuccess, hapticTap } from '@/utils/haptic'
 import type { Category, Transaction, TransactionType } from '@/types/models'
 
 const transactionStore = useTransactionStore()
@@ -68,6 +69,38 @@ const flashParsed = computed(() => {
   return parsePaymentNotification(txt, settingsStore.categories, accountStore.items)
 })
 
+/** 最近高频消费 1 键复用胶囊（最多 3 个，点一下立即填入全部字段） */
+const recentHabits = computed(() => {
+  if (isEditing.value) return []
+  const seen = new Set<string>()
+  const out: Array<{ key: string; label: string; tx: Transaction }> = []
+  for (const tx of historyTx.value) {
+    if (tx.type !== 'expense' && tx.type !== 'income') continue
+    const title = tx.note.trim() || (tx.categoryId ? categoryNameMap.value[tx.categoryId] ?? '' : '')
+    if (!title || title.startsWith('演示')) continue
+    const key = `${tx.type}|${title}|${tx.amountCents}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      key,
+      label: `${title} ${formatCents(tx.amountCents, { symbol: symbol.value })}`,
+      tx,
+    })
+    if (out.length >= 3) break
+  }
+  return out
+})
+
+function applyHabit(tx: Transaction): void {
+  hapticTap(10)
+  form.type = tx.type
+  form.amount = toYuanString(tx.amountCents)
+  form.categoryId = tx.categoryId ?? ''
+  form.accountId = tx.accountId || form.accountId
+  form.note = tx.note
+  manualCategoryPicked.value = Boolean(tx.categoryId)
+}
+
 async function submitFlashEntry(): Promise<void> {
   const parsed = flashParsed.value
   if (!parsed || submitting.value) return
@@ -86,6 +119,7 @@ async function submitFlashEntry(): Promise<void> {
       budgetImpact: parsed.type === 'expense',
     })
     await refreshAllStores()
+    hapticSuccess()
     flashText.value = ''
     uiStore.closeQuickRecord()
     const sign = parsed.type === 'income' ? '+' : parsed.type === 'transfer' ? '' : '-'
@@ -394,6 +428,7 @@ async function saveRecord(keepOpen: boolean): Promise<void> {
 
       await transactionStore.update(editingTx.value.id, payload)
       await refreshAllStores()
+      hapticSuccess()
       uiStore.closeQuickRecord()
       uiStore.showToast(`已更新 · ${summaryLabel}`, {
         duration: canLearn ? 5000 : 2800,
@@ -413,6 +448,7 @@ async function saveRecord(keepOpen: boolean): Promise<void> {
     } else {
       await transactionStore.create(payload)
       await refreshAllStores()
+      hapticSuccess()
       await loadHistory()
 
       if (keepOpen) {
@@ -528,6 +564,17 @@ async function confirmDelete(): Promise<void> {
           <strong class="money" :class="flashParsed.type === 'income' ? 'amount-income' : ''">
             {{ flashParsed.type === 'income' ? '+' : '-' }}{{ formatCents(flashParsed.amountCents, { symbol }) }}
           </strong>
+        </div>
+        <div v-else-if="recentHabits.length" class="habit-row" aria-label="常记一键填入">
+          <button
+            v-for="item in recentHabits"
+            :key="item.key"
+            type="button"
+            class="habit-pill"
+            @click="applyHabit(item.tx)"
+          >
+            {{ item.label }}
+          </button>
         </div>
       </div>
 
@@ -851,6 +898,33 @@ async function confirmDelete(): Promise<void> {
 
 .flash-preview strong {
   margin-left: auto;
+}
+
+.habit-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.habit-row::-webkit-scrollbar {
+  display: none;
+}
+
+.habit-pill {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.habit-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 /* ----------------------------- Wallet 染色头部 ----------------------------- */

@@ -130,9 +130,25 @@ async function handleUrlAutoCapture(): Promise<void> {
   }
 }
 
+function triggerShortcutAction(action: string): void {
+  if (action === 'expense' || action === 'income' || action === 'transfer') {
+    uiStore.openQuickRecord({ type: action })
+  } else if (action === 'capture') {
+    uiStore.openAutoCapture('parse')
+  }
+}
+
 watch(
-  () => [route.query.capture, route.query.text],
-  () => {
+  () => [route.query.capture, route.query.text, route.query.shortcut],
+  async () => {
+    const shortcut = readQueryStr(route.query.shortcut)
+    if (shortcut) {
+      const clean = { ...route.query }
+      delete clean.shortcut
+      await router.replace({ path: route.path, query: clean })
+      triggerShortcutAction(shortcut)
+      return
+    }
     void handleUrlAutoCapture()
   },
   { immediate: true },
@@ -200,6 +216,9 @@ onMounted(() => {
   window.__onAndroidPaymentCaptured = () => {
     void syncNativePayments()
   }
+  window.__onAndroidShortcut = (action: string) => {
+    triggerShortcutAction(action)
+  }
   void syncNativePayments()
 })
 
@@ -207,6 +226,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   delete window.__onAndroidPaymentCaptured
+  delete window.__onAndroidShortcut
 })
 </script>
 

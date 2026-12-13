@@ -31,6 +31,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- 引擎 1：微信 / 支付宝 / 云闪付「支付成功页」实时识屏（钱迹/一木记账同款） -->
