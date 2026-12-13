@@ -427,24 +427,23 @@ async function saveRecord(keepOpen: boolean): Promise<void> {
         (prevCat !== form.categoryId || prevAcc !== form.accountId)
 
       await transactionStore.update(editingTx.value.id, payload)
+      if (canLearn) {
+        saveAutoRule({
+          keyword: learnKeyword,
+          type: form.type === 'income' ? 'income' : 'expense',
+          categoryId: form.categoryId,
+          accountId: form.accountId,
+        })
+      }
       await refreshAllStores()
       hapticSuccess()
       uiStore.closeQuickRecord()
-      uiStore.showToast(`已更新 · ${summaryLabel}`, {
-        duration: canLearn ? 5000 : 2800,
-        actionLabel: canLearn ? `记住「${learnKeyword.slice(0, 6)}」` : undefined,
-        onAction: canLearn
-          ? () => {
-              saveAutoRule({
-                keyword: learnKeyword,
-                type: form.type === 'income' ? 'income' : 'expense',
-                categoryId: form.categoryId,
-                accountId: form.accountId,
-              })
-              uiStore.showToast(`已记住规则：以后「${learnKeyword}」自动归入该分类与账户`)
-            }
-          : undefined,
-      })
+      uiStore.showToast(
+        canLearn
+          ? `已更新并永久记住「${learnKeyword.slice(0, 8)}」的分类`
+          : `已更新 · ${summaryLabel}`,
+        { duration: canLearn ? 3600 : 2800 },
+      )
     } else {
       await transactionStore.create(payload)
       await refreshAllStores()

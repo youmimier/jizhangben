@@ -18,12 +18,162 @@ export interface ParsedSmartEntry {
   amountCents: number
   categoryId: string | null
   categoryName: string | null
+  /** 识别到的账户关键词（如 支付宝 / 微信 / 银行卡） */
+  accountHint?: string | null
   date: DateKey
   note: string
   /** 是否显式带日期词（用于 UI 展示提示） */
   dateExplicit: boolean
   /** 匹配到的算式原文 */
   amountRaw: string
+}
+
+const ACCOUNT_HINT_WORDS = [
+  '支付宝',
+  '花呗',
+  '余额宝',
+  '微信零钱',
+  '微信支付',
+  '微信',
+  '银行卡',
+  '储蓄卡',
+  '信用卡',
+  '招商',
+  '招行',
+  '工商',
+  '工行',
+  '建设',
+  '建行',
+  '农业',
+  '农行',
+  '中行',
+  '交行',
+  '现金',
+]
+
+const CN_DIGIT_MAP: Record<string, number> = {
+  零: 0, 〇: 0,
+  一: 1, 壹: 1,
+  二: 2, 两: 2, 俩: 2, 贰: 2,
+  三: 3, 叁: 3,
+  四: 4, 肆: 4,
+  五: 5, 伍: 5,
+  六: 6, 陆: 6,
+  七: 7, 柒: 7,
+  八: 8, 捌: 8,
+  九: 9, 玖: 9,
+}
+
+/** 将中文整数词转为阿拉伯数字，如 "十九" -> 19, "两百五" -> 250, "八千五" -> 8500 */
+function parseChineseInt(token: string): number | null {
+  if (!token) return null
+  if (/^\d+$/.test(token)) return Number(token)
+
+  // 口语简称：两百五 -> 250, 三千二 -> 3200, 一万五 -> 15000
+  const shorthand = token.match(/^([一二两三四五六七八九])([百千万])([一二三四五六七八九])$/)
+  if (shorthand) {
+    const lead = CN_DIGIT_MAP[shorthand[1]] ?? 0
+    const unit = shorthand[2] === '百' ? 100 : shorthand[2] === '千' ? 1000 : 10000
+    const tail = CN_DIGIT_MAP[shorthand[3]] ?? 0
+    return lead * unit + tail * (unit / 10)
+  }
+
+  let total = 0
+  let section = 0
+  let num = 0
+  let seen = false
+
+  for (const ch of token) {
+    if (ch in CN_DIGIT_MAP) {
+      num = CN_DIGIT_MAP[ch]
+      seen = true
+    } else if (ch === '十' || ch === '拾') {
+      section += (seen ? num : 1) * 10
+      num = 0
+      seen = true
+    } else if (ch === '百' || ch === '佰') {
+      section += (num || 1) * 100
+      num = 0
+      seen = true
+    } else if (ch === '千' || ch === '仟') {
+      section += (num || 1) * 1000
+      num = 0
+      seen = true
+    } else if (ch === '万') {
+      total += (section + num || 1) * 10000
+      section = 0
+      num = 0
+      seen = true
+    } else {
+      return null
+    }
+  }
+  const result = total + section + num
+  return seen && result > 0 ? result : null
+}
+
+/**
+ * 将语音或口语中的中文数字金额标准化为阿拉伯数字，如：
+ *   "十九块九" -> "19.9元"
+ *   "三十五块钱" -> "35元"
+ *   "两百五" -> "250元"
+ *   "三块五" -> "3.5元"
+ *   "一点五" -> "1.5"
+ */
+export function normalizeSpokenChineseAmounts(text: string): string {
+  let out = text
+
+  // 1) X块Y / X元Y毛 / X块半 (如 "十九块九", "三块五", "十五块半", "19块9")
+  out = out.replace(
+    /([零〇一二两俩三四五六七八九十百千万\d]+)\s*(?:块钱|块|元)\s*(半|[零一二三四五六七八九\d])(?:\s*(?:毛|角)(?:\s*([零一二三四五六七八九\d])分?)?)?/g,
+    (full, yuanRaw: string, jiaoRaw: string, fenRaw?: string) => {
+      const yuan = parseChineseInt(yuanRaw)
+      if (yuan === null) return full
+      if (jiaoRaw === '半') return `${yuan}.5元`
+      const jiao = /^\d$/.test(jiaoRaw) ? Number(jiaoRaw) : (CN_DIGIT_MAP[jiaoRaw] ?? null)
+      if (jiao === null) return full
+      if (fenRaw) {
+        const fen = /^\d$/.test(fenRaw) ? Number(fenRaw) : (CN_DIGIT_MAP[fenRaw] ?? 0)
+        return `${yuan}.${jiao}${fen}元`
+      }
+      return `${yuan}.${jiao}元`
+    },
+  )
+
+  // 2) X块钱 / X块 / X元 (如 "三十五块", "两百元", "八千五元")
+  out = out.replace(
+    /([零〇一二两俩三四五六七八九十百千万]+)\s*(?:块钱|块|元)/g,
+    (full, yuanRaw: string) => {
+      const yuan = parseChineseInt(yuanRaw)
+      return yuan !== null ? `${yuan}元` : full
+    },
+  )
+
+  // 3) 纯中文点小数 (如 "十九点九")
+  out = out.replace(
+    /([零〇一二两三四五六七八九十百千]+)点([零一二三四五六七八九]{1,2})/g,
+    (full, intRaw: string, decRaw: string) => {
+      const intVal = parseChineseInt(intRaw)
+      if (intVal === null) return full
+      const decDigits = [...decRaw].map((c) => CN_DIGIT_MAP[c]).join('')
+      return `${intVal}.${decDigits}`
+    },
+  )
+
+  // 4) 独立口语大数（至少2字且含十/百/千/万，避免误伤"买一个"、"二楼"）
+  out = out.replace(
+    /(?<![\d零一二两三四五六七八九十百千万])([一二两三四五六七八九]?[十百千万][零一二三四五六七八九十百千]*)(?![月日号楼层杯份个次条本只张件])/g,
+    (full, cnRaw: string) => {
+      if (cnRaw === '十' || cnRaw.length < 2) {
+        if (cnRaw === '十') return '10'
+        return full
+      }
+      const val = parseChineseInt(cnRaw)
+      return val !== null ? String(val) : full
+    },
+  )
+
+  return out
 }
 
 /** 收入触发关键词（命中则自动切为收入类型） */
@@ -236,11 +386,14 @@ export function parseSmartEntry(
   const input = rawInput.trim()
   if (!input) return null
 
-  // 1. 提取日期
-  const { date, explicit: dateExplicit, rest: afterDate } = extractDate(input, baseToday)
+  // 0. 预处理口语中文数字（适配语音输入："十九块九" -> "19.9元"）
+  const normalizedInput = normalizeSpokenChineseAmounts(input)
 
-  // 2. 提取金额或加减表达式（支持可选前导 +/-/¥ 与后缀 元/块）
-  const amountMatches = [...afterDate.matchAll(/([+＋-－]?)\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?(?:\s*[+＋-－]\s*\d+(?:\.\d{1,2})?)*)\s*(?:元|块|rmb|cny)?/gi)]
+  // 1. 提取日期
+  const { date, explicit: dateExplicit, rest: afterDate } = extractDate(normalizedInput, baseToday)
+
+  // 2. 提取金额或加减表达式（支持可选前导 +/-/¥ 与后缀 元/块/块钱）
+  const amountMatches = [...afterDate.matchAll(/([+＋-－]?)\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?(?:\s*[+＋-－]\s*\d+(?:\.\d{1,2})?)*)\s*(?:块钱|元|块|rmb|cny)?/gi)]
   if (amountMatches.length === 0) return null
 
   // 取最后一个金额片段（中文习惯如“午饭 28”或“2杯咖啡 36”，最后一个数字最常是总金额）
@@ -258,10 +411,21 @@ export function parseSmartEntry(
     .replace(/\s+/g, ' ')
     .trim()
 
+  // 2.5 识别账户关键词（如 "瑞幸 19.9 支付宝"）并从备注中剔除
+  let accountHint: string | null = null
+  let noteWithoutAccount = noteRaw
+  for (const hint of ACCOUNT_HINT_WORDS) {
+    if (noteWithoutAccount.includes(hint)) {
+      accountHint = hint
+      noteWithoutAccount = noteWithoutAccount.replace(new RegExp(`(?:用|刷|走)?${hint}(?:付的|付款|付|支付)?`, 'g'), ' ').replace(/\s+/g, ' ').trim()
+      break
+    }
+  }
+
   // 3. 判断收入/支出类型
   const lowerAll = input.toLowerCase()
-  const isExplicitIncome = leadingSign === '+' || leadingSign === '＋' || /^收入\b/.test(noteRaw)
-  const isExplicitExpense = /^支出\b/.test(noteRaw) || /^花(?:了)?/.test(noteRaw)
+  const isExplicitIncome = leadingSign === '+' || leadingSign === '＋' || /^收入\b/.test(noteWithoutAccount)
+  const isExplicitExpense = /^支出\b/.test(noteWithoutAccount) || /^(?:刚才)?花(?:了)?/.test(noteWithoutAccount)
   const hasIncomeKeyword = INCOME_KEYWORDS.some((kw) => lowerAll.includes(kw.toLowerCase()))
 
   const type: 'expense' | 'income' = isExplicitIncome
@@ -272,8 +436,11 @@ export function parseSmartEntry(
         ? 'income'
         : 'expense'
 
-  // 清理前缀词如 "收入 "、"支出 "、"花了 "
-  const cleanedNote = noteRaw.replace(/^(?:收入|支出|花了|消费|买了个|买了)\s*/i, '').trim()
+  // 清理常见口语前缀词如 "刚才"、"收入"、"支出"、"花了"、"买了"、"喝了"、"吃了"
+  const cleanedNote = noteWithoutAccount
+    .replace(/^(?:刚才|刚刚|刚才去|今天|我去|我)?\s*(?:收入|支出|花了|消费|付了|买了个|买了|吃了|喝了|点了)\s*/i, '')
+    .replace(/\s*(?:花了|付了|一共|总共)$/i, '')
+    .trim()
 
   // 4. 匹配分类
   const matched = matchCategoryByText(cleanedNote || input, type, categories)
@@ -283,6 +450,7 @@ export function parseSmartEntry(
     amountCents: evaluated.cents,
     categoryId: matched?.id ?? null,
     categoryName: matched?.name ?? null,
+    accountHint,
     date,
     note: cleanedNote || matched?.name || (type === 'income' ? '收入' : '支出'),
     dateExplicit,

@@ -10,6 +10,8 @@ export interface ToastItem {
   tone: 'info' | 'success' | 'warning' | 'danger'
   actionLabel?: string
   onAction?: () => void | Promise<void>
+  secondaryActionLabel?: string
+  onSecondaryAction?: () => void | Promise<void>
 }
 
 const PRIVACY_KEY = 'money-flow-privacy-hidden'
@@ -127,6 +129,8 @@ export const useUiStore = defineStore('ui', () => {
       duration?: number
       actionLabel?: string
       onAction?: () => void | Promise<void>
+      secondaryActionLabel?: string
+      onSecondaryAction?: () => void | Promise<void>
     },
   ): void {
     if (toastTimer !== null) {
@@ -140,8 +144,11 @@ export const useUiStore = defineStore('ui', () => {
       tone: options?.tone ?? 'success',
       actionLabel: options?.actionLabel,
       onAction: options?.onAction,
+      secondaryActionLabel: options?.secondaryActionLabel,
+      onSecondaryAction: options?.onSecondaryAction,
     }
-    const duration = options?.duration ?? (options?.actionLabel ? 4800 : 2800)
+    const duration =
+      options?.duration ?? (options?.actionLabel || options?.secondaryActionLabel ? 5000 : 2800)
     toastTimer = window.setTimeout(() => {
       if (toast.value?.id === id) toast.value = null
       toastTimer = null

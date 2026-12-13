@@ -16,6 +16,7 @@ import {
   drainNativeCapturedPayments,
   getNativeCaptureStatus,
   isNativeAndroidApp,
+  silentAutoCaptureNativeClipboard,
   syncRecentBankSms,
 } from '@/services/androidBridge'
 import { createSnapshot } from '@/services/exportService'
@@ -111,10 +112,17 @@ async function handleUrlAutoCapture(): Promise<void> {
     const sign = parsed.type === 'income' ? '+' : parsed.type === 'transfer' ? '' : '-'
     const amtText = `${sign}${formatCents(parsed.amountCents, { symbol: sym })}`
     const tag = parsed.categoryName ? `${parsed.categoryName} · ${parsed.accountName}` : parsed.accountName
-    const createdId = res.transaction?.id
+    const createdTx = res.transaction
+    const createdId = createdTx?.id
 
-    uiStore.showToast(`已自动记账 · ${parsed.note} ${amtText}（${tag}）`, {
-      duration: 5000,
+    uiStore.showToast(`已自动记 · ${parsed.note} ${amtText}（${tag}）`, {
+      duration: 5500,
+      secondaryActionLabel: createdTx ? '改' : undefined,
+      onSecondaryAction: createdTx
+        ? () => {
+            uiStore.openEditTransaction(createdTx)
+          }
+        : undefined,
       actionLabel: createdId ? '撤销' : undefined,
       onAction: createdId
         ? async () => {
@@ -250,8 +258,14 @@ async function syncNativePayments(): Promise<void> {
   if (!isNativeAndroidApp() || drainingNative) return
   drainingNative = true
   try {
-    const res = await drainNativeCapturedPayments()
-    if (res.saved.length === 0) return
+    const [queueRes, clipRes] = await Promise.all([
+      drainNativeCapturedPayments(),
+      silentAutoCaptureNativeClipboard(),
+    ])
+    const saved = [...queueRes.saved, ...clipRes.saved]
+    const txs = [...queueRes.transactions, ...clipRes.transactions]
+    if (saved.length === 0) return
+
     await Promise.all([
       transactionStore.refresh(),
       budgetStore.refresh(),
@@ -260,15 +274,34 @@ async function syncNativePayments(): Promise<void> {
     ])
     uiStore.bumpDataVersion()
     const sym = settingsStore.currencySymbol
-    if (res.saved.length === 1) {
-      const first = res.saved[0]
+    if (saved.length === 1) {
+      const first = saved[0]
+      const firstTx = txs[0]
       const sign = first.type === 'income' ? '+' : first.type === 'transfer' ? '' : '-'
       uiStore.showToast(
-        `付款已自动记账 · ${first.note} ${sign}${formatCents(first.amountCents, { symbol: sym })}（${first.categoryName ?? '已分类'} · ${first.accountName}）`,
-        { duration: 4500 },
+        `已自动收账 · ${first.note} ${sign}${formatCents(first.amountCents, { symbol: sym })}（${first.categoryName ?? '已分类'}）`,
+        {
+          duration: 5500,
+          secondaryActionLabel: firstTx ? '改' : undefined,
+          onSecondaryAction: firstTx ? () => uiStore.openEditTransaction(firstTx) : undefined,
+          actionLabel: firstTx ? '撤销' : undefined,
+          onAction: firstTx
+            ? async () => {
+                await transactionStore.remove(firstTx.id)
+                await Promise.all([
+                  transactionStore.refresh(),
+                  budgetStore.refresh(),
+                  planningStore.reload(),
+                  accountStore.load(),
+                ])
+                uiStore.bumpDataVersion()
+                uiStore.showToast('已撤销自动收账', { tone: 'info' })
+              }
+            : undefined,
+        },
       )
     } else {
-      uiStore.showToast(`后台已自动记账并分类 ${res.saved.length} 笔`, { duration: 4500 })
+      uiStore.showToast(`已静默自动收账并分类 ${saved.length} 笔`, { duration: 4500 })
     }
   } finally {
     drainingNative = false

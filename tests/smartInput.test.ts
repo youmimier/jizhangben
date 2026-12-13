@@ -37,4 +37,23 @@ describe('一句话自然语言记账解析', () => {
     expect(parseSmartEntry('只写备注不写钱', MOCK_CATEGORIES, '2026-12-12')).toBeNull()
     expect(parseSmartEntry('午饭 0', MOCK_CATEGORIES, '2026-12-12')).toBeNull()
   })
+
+  it('解析口语中文数字金额与账户关键词（适配语音记账）', () => {
+    const coffee = parseSmartEntry('刚才喝了瑞幸十九块九支付宝', MOCK_CATEGORIES, '2026-12-12')
+    expect(coffee?.type).toBe('expense')
+    expect(coffee?.amountCents).toBe(1990)
+    expect(coffee?.categoryId).toBe('c-food')
+    expect(coffee?.accountHint).toBe('支付宝')
+    expect(coffee?.note).toBe('瑞幸')
+
+    const taxi = parseSmartEntry('打车三十五块用微信', MOCK_CATEGORIES, '2026-12-12')
+    expect(taxi?.amountCents).toBe(3500)
+    expect(taxi?.categoryId).toBe('c-trans')
+    expect(taxi?.accountHint).toBe('微信')
+
+    const salary = parseSmartEntry('发工资八千五', MOCK_CATEGORIES, '2026-12-12')
+    expect(salary?.type).toBe('income')
+    expect(salary?.amountCents).toBe(850000)
+    expect(salary?.categoryId).toBe('c-salary')
+  })
 })

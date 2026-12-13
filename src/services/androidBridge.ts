@@ -11,10 +11,12 @@ import { db } from '@/db/db'
 import { listAccountsWithBalances } from '@/services/accountService'
 import {
   commitCapturedPayment,
+  parseBatchNotifications,
   parsePaymentNotification,
   setupQuickAccountKit,
   type ParsedPaymentNotification,
 } from '@/services/autoCaptureService'
+import type { Transaction } from '@/types/models'
 
 export interface NativeCapturedNotification {
   id: string
@@ -197,6 +199,7 @@ function localDateKeyFromMs(ts: number): string {
 
 export interface DrainNativeResult {
   saved: ParsedPaymentNotification[]
+  transactions: Transaction[]
   duplicates: number
   ignored: number
 }
@@ -207,7 +210,7 @@ export interface DrainNativeResult {
 export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> {
   const bridge = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
   if (!bridge?.drainPendingPayments) {
-    return { saved: [], duplicates: 0, ignored: 0 }
+    return { saved: [], transactions: [], duplicates: 0, ignored: 0 }
   }
 
   let rawItems: NativeCapturedNotification[] = []
@@ -216,11 +219,11 @@ export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> 
     const parsed = JSON.parse(json)
     if (Array.isArray(parsed)) rawItems = parsed as NativeCapturedNotification[]
   } catch {
-    return { saved: [], duplicates: 0, ignored: 0 }
+    return { saved: [], transactions: [], duplicates: 0, ignored: 0 }
   }
 
   if (rawItems.length === 0) {
-    return { saved: [], duplicates: 0, ignored: 0 }
+    return { saved: [], transactions: [], duplicates: 0, ignored: 0 }
   }
 
   // 如果用户还没建多账户，首次自动监听入账时自动配齐「支付宝 / 微信零钱 / 银行卡」
@@ -232,6 +235,7 @@ export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> 
   const categories = await db.categories.toArray()
 
   const saved: ParsedPaymentNotification[] = []
+  const transactions: Transaction[] = []
   let duplicates = 0
   let ignored = 0
 
@@ -249,11 +253,89 @@ export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> 
     }
 
     const res = await commitCapturedPayment(parsed)
-    if (res.status === 'saved') saved.push(parsed)
-    else duplicates += 1
+    if (res.status === 'saved') {
+      saved.push(parsed)
+      if (res.transaction) transactions.push(res.transaction)
+    } else {
+      duplicates += 1
+    }
   }
 
-  return { saved, duplicates, ignored }
+  return { saved, transactions, duplicates, ignored }
+}
+
+const LAST_CLIPBOARD_KEY = 'moneyflow:silent-clip-last:v1'
+
+/**
+ * Android 原生前台静默剪贴板自动收账：
+ * 用户从支付宝/微信/银行短信复制了支付文案，只要切回 App 立即自动识别去重入账，无需任何手动点击。
+ */
+export async function silentAutoCaptureNativeClipboard(): Promise<{
+  saved: ParsedPaymentNotification[]
+  transactions: Transaction[]
+}> {
+  const bridge = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
+  if (!bridge?.isNativeApp?.() || !bridge.readClipboardText) {
+    return { saved: [], transactions: [] }
+  }
+
+  let text = ''
+  try {
+    text = (bridge.readClipboardText() || '').trim()
+  } catch {
+    return { saved: [], transactions: [] }
+  }
+  if (text.length < 6 || text.length > 2000) return { saved: [], transactions: [] }
+
+  // 避免重复扫描同一段剪贴板
+  try {
+    if (localStorage.getItem(LAST_CLIPBOARD_KEY) === text) {
+      return { saved: [], transactions: [] }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  // 仅当文本包含明显支付/银行语义关键词时才自动入账，防止误识普通聊天数字
+  const looksLikePayment =
+    /(?:支付宝|微信支付|微信零钱|花呗|余额宝|美团|银行|尾号\d{4}|储蓄卡|信用卡|付款|支付|消费|支出|收款|入账|扣款|退款|转账)/.test(
+      text,
+    )
+  if (!looksLikePayment) {
+    try {
+      localStorage.setItem(LAST_CLIPBOARD_KEY, text)
+    } catch {
+      // ignore
+    }
+    return { saved: [], transactions: [] }
+  }
+
+  let accounts = await listAccountsWithBalances()
+  if (accounts.length <= 1) {
+    await setupQuickAccountKit()
+    accounts = await listAccountsWithBalances()
+  }
+  const categories = await db.categories.toArray()
+  const items = parseBatchNotifications(text, categories, accounts)
+
+  try {
+    localStorage.setItem(LAST_CLIPBOARD_KEY, text)
+  } catch {
+    // ignore
+  }
+
+  if (items.length === 0) return { saved: [], transactions: [] }
+
+  const saved: ParsedPaymentNotification[] = []
+  const transactions: Transaction[] = []
+  for (const item of items) {
+    const res = await commitCapturedPayment(item)
+    if (res.status === 'saved') {
+      saved.push(item)
+      if (res.transaction) transactions.push(res.transaction)
+    }
+  }
+  return { saved, transactions }
 }
 
 export interface SyncSmsResult {

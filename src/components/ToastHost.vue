@@ -8,6 +8,12 @@ async function runAction(): Promise<void> {
   uiStore.dismissToast()
   if (fn) await fn()
 }
+
+async function runSecondaryAction(): Promise<void> {
+  const fn = uiStore.toast?.onSecondaryAction
+  uiStore.dismissToast()
+  if (fn) await fn()
+}
 </script>
 
 <template>
@@ -23,6 +29,14 @@ async function runAction(): Promise<void> {
         <div class="toast-pill" :class="`toast-pill--${uiStore.toast.tone}`">
           <span class="toast-pill__dot" aria-hidden="true" />
           <span class="toast-pill__msg">{{ uiStore.toast.message }}</span>
+          <button
+            v-if="uiStore.toast.secondaryActionLabel"
+            type="button"
+            class="toast-pill__action toast-pill__action--subtle"
+            @click="runSecondaryAction"
+          >
+            {{ uiStore.toast.secondaryActionLabel }}
+          </button>
           <button
             v-if="uiStore.toast.actionLabel"
             type="button"
@@ -103,14 +117,19 @@ async function runAction(): Promise<void> {
   flex: none;
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--color-primary-wash);
-  color: var(--color-primary);
+  background: var(--color-transfer-wash);
+  color: var(--color-transfer);
   font-size: var(--font-xs);
   font-weight: 600;
 }
 
+.toast-pill__action--subtle {
+  background: var(--color-fill);
+  color: var(--color-text);
+}
+
 .toast-pill__action:hover {
-  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+  background: color-mix(in srgb, var(--color-transfer) 20%, transparent);
 }
 
 .toast-pill__close {

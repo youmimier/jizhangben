@@ -33,6 +33,14 @@ import {
 } from '@/services/androidBridge'
 import { getFinancialDiagnostics, type FinancialDiagnostics } from '@/services/intelligenceService'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
+import {
+  buildLazyQuickChips,
+  computeSafeToSpend,
+  formatCompactYuan,
+  matchAccountByHint,
+  type LazyQuickChip,
+} from '@/services/autopilotService'
+import { parseSmartEntry } from '@/utils/smartInput'
 import { confirmPlanned } from '@/services/plannedService'
 import { setMonthlyBudget } from '@/services/budgetService'
 import { hapticSuccess, hapticTap } from '@/utils/haptic'
@@ -493,19 +501,212 @@ async function loadSummaryInsight(): Promise<void> {
   diagnostics.value = diag
 }
 
-const quickBudgetOpen = ref(false)
 const quickBudgetBusy = ref(false)
 const batchConfirmBusy = ref(false)
+const nativeSetupExpanded = ref(false)
+const nativeSetupDismissed = ref(false)
 
-/** 根据本月已有支出动态推荐一档最贴合的快捷预算（取整到 500 元） */
-const quickBudgetOptions = computed<number[]>(() => {
-  const projected = forecast.value?.projectedExpenseCents ?? 0
-  const base = [3000, 5000, 8000, 10000]
-  if (projected <= 0) return base
-  const smartYuan = Math.max(1500, Math.ceil(projected / 100 / 500) * 500)
-  const merged = [smartYuan, ...base.filter((v) => v !== smartYuan)].slice(0, 4)
-  return merged
+/* ----------------------------- 懒人自动驾驶：科学今日安心花 + 1秒直记 + 语音记账 ----------------------------- */
+
+const todaySpentCents = computed(() => {
+  const today = todayKey()
+  let sum = 0
+  for (const tx of monthTransactions.value) {
+    if (tx.type === 'expense' && tx.date === today) sum += tx.amountCents
+  }
+  return sum
 })
+
+const safeToSpend = computed(() =>
+  computeSafeToSpend({
+    month: budgetStore.month || currentMonthKey(),
+    monthBudgetCents: overview.value?.monthBudgetCents ?? 0,
+    actualExpenseCents: overview.value?.actualExpenseCents ?? 0,
+    plannedPendingCents: overview.value?.plannedPendingCents ?? 0,
+    availableToSpendCents: overview.value?.availableToSpendCents ?? 0,
+    monthIncomeCents: cashFlow.value.incomeCents,
+    todaySpentCents: todaySpentCents.value,
+    projectedExpenseCents: forecast.value?.projectedExpenseCents ?? 0,
+    symbol: symbol.value,
+  }),
+)
+
+const lazyChips = computed<LazyQuickChip[]>(() =>
+  buildLazyQuickChips(recentPool.value, settingsStore.categories, accountStore.items),
+)
+
+const lazyInput = ref('')
+const lazyBusy = ref(false)
+const voiceListening = ref(false)
+
+interface BrowserSpeechRecognition {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+}
+
+const SpeechRecCtor = computed<((new () => BrowserSpeechRecognition) | null)>(() => {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as Record<string, unknown>
+  return ((w.SpeechRecognition || w.webkitSpeechRecognition) as (new () => BrowserSpeechRecognition) | undefined) ?? null
+})
+
+let activeSpeechRec: BrowserSpeechRecognition | null = null
+
+const lazyPreview = computed(() => {
+  const raw = lazyInput.value.trim()
+  if (!raw) return null
+  return parseSmartEntry(raw, settingsStore.categories, todayKey())
+})
+
+async function commitLazyExpense(params: {
+  type: 'expense' | 'income'
+  amountCents: number
+  categoryId: string
+  accountId?: string
+  date?: string
+  note: string
+}): Promise<void> {
+  if (lazyBusy.value) return
+  lazyBusy.value = true
+  try {
+    const created = await transactionStore.create({
+      type: params.type,
+      amountCents: params.amountCents,
+      categoryId: params.categoryId,
+      accountId: params.accountId ?? accountStore.selectedAccountId ?? accountStore.defaultAccount?.id,
+      date: params.date ?? todayKey(),
+      note: params.note,
+      budgetImpact: params.type === 'expense',
+    })
+    const targetMonth = budgetStore.month || currentMonthKey()
+    await Promise.all([
+      budgetStore.refresh(),
+      transactionStore.loadRecent(5),
+      planningStore.reload(),
+      accountStore.load(),
+      loadMonthExtras(targetMonth),
+    ])
+    hasData.value = true
+    uiStore.bumpDataVersion()
+    hapticSuccess()
+
+    const catName = categoryMap.value[created.categoryId ?? '']?.name ?? (created.type === 'income' ? '收入' : '支出')
+    const sign = created.type === 'income' ? '+' : '-'
+    const amtText = `${sign}${formatCompactYuan(created.amountCents, symbol.value)}`
+    uiStore.showToast(`已记 · ${created.note || catName} ${amtText}（${catName}）`, {
+      duration: 5500,
+      secondaryActionLabel: '改',
+      onSecondaryAction: () => {
+        uiStore.openEditTransaction(created)
+      },
+      actionLabel: '撤销',
+      onAction: async () => {
+        await transactionStore.remove(created.id)
+        await Promise.all([
+          budgetStore.refresh(),
+          transactionStore.loadRecent(5),
+          planningStore.reload(),
+          accountStore.load(),
+          loadMonthExtras(targetMonth),
+        ])
+        uiStore.bumpDataVersion()
+        uiStore.showToast('已撤销', { tone: 'info' })
+      },
+    })
+  } finally {
+    lazyBusy.value = false
+  }
+}
+
+async function tapLazyChip(chip: LazyQuickChip): Promise<void> {
+  hapticTap(10)
+  await commitLazyExpense({
+    type: 'expense',
+    amountCents: chip.amountCents,
+    categoryId: chip.categoryId,
+    accountId: accountStore.selectedAccountId ?? chip.accountId,
+    note: chip.note,
+  })
+}
+
+async function submitLazyInput(): Promise<void> {
+  const parsed = lazyPreview.value
+  if (!parsed || !parsed.categoryId) {
+    if (lazyInput.value.trim()) {
+      uiStore.showToast('试试输入「午饭 28」或「瑞幸 19.9」', { tone: 'info' })
+    }
+    return
+  }
+  const matchedAccountId = matchAccountByHint(
+    parsed.accountHint,
+    accountStore.items,
+    accountStore.selectedAccountId,
+  )
+  const note = parsed.note
+  lazyInput.value = ''
+  await commitLazyExpense({
+    type: parsed.type,
+    amountCents: parsed.amountCents,
+    categoryId: parsed.categoryId,
+    accountId: matchedAccountId,
+    date: parsed.date,
+    note,
+  })
+}
+
+function toggleVoiceRecord(): void {
+  if (!SpeechRecCtor.value) {
+    uiStore.showToast('当前环境暂不支持语音识别，直接打字如「午饭 25」回车即可', { tone: 'info' })
+    return
+  }
+  if (voiceListening.value && activeSpeechRec) {
+    activeSpeechRec.stop()
+    voiceListening.value = false
+    return
+  }
+  try {
+    const rec = new SpeechRecCtor.value()
+    rec.lang = 'zh-CN'
+    rec.continuous = false
+    rec.interimResults = false
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim()
+      if (transcript) {
+        lazyInput.value = transcript
+        const parsed = parseSmartEntry(transcript, settingsStore.categories, todayKey())
+        if (parsed && parsed.categoryId) {
+          void submitLazyInput()
+        } else {
+          uiStore.showToast(`听到「${transcript}」，补充金额即可入账`, { tone: 'info' })
+        }
+      }
+    }
+    rec.onerror = () => {
+      voiceListening.value = false
+    }
+    rec.onend = () => {
+      voiceListening.value = false
+      activeSpeechRec = null
+    }
+    activeSpeechRec = rec
+    voiceListening.value = true
+    hapticTap(10)
+    rec.start()
+  } catch {
+    voiceListening.value = false
+  }
+}
+
+async function applySmartAutoBudget(): Promise<void> {
+  const yuan = Math.round(safeToSpend.value.recommendedBudgetCents / 100)
+  await applyQuickBudget(yuan)
+}
 
 async function confirmAllUpcomingPlans(): Promise<void> {
   if (batchConfirmBusy.value || upcomingPlans.value.length === 0) return
@@ -531,7 +732,6 @@ async function applyQuickBudget(yuan: number): Promise<void> {
     await setMonthlyBudget(targetMonth, yuan * 100, settingsStore.settings.weekStart)
     await Promise.all([budgetStore.refresh(), loadSummaryInsight()])
     hapticSuccess()
-    quickBudgetOpen.value = false
     uiStore.showToast(`本月预算已设为 ${formatCents(yuan * 100, { symbol: symbol.value })}（已自动分配周预算）`)
   } finally {
     quickBudgetBusy.value = false
@@ -765,69 +965,99 @@ onBeforeUnmount(() => {
     <p v-if="backupMessage" class="backup-done">{{ backupMessage }}</p>
     <p v-if="loadError" class="slim-notice text-danger">{{ loadError }}</p>
 
-    <!-- 原生 Android APK 内专属：小米/安卓双引擎自动记账状态卡（银行短信直读 + 微信/支付宝支付页识屏） -->
-    <div v-if="nativeStatus.isNative && !nativeAllReady" class="native-card">
-      <div class="native-card__head">
-        <strong>开启付款自动记账</strong>
-        <span v-if="nativeActiveLabels" class="native-live-chip">已开启：{{ nativeActiveLabels }}</span>
+    <!-- 原生 Android APK 内专属：极简 1 行自动记账守护胶囊（不占首屏） -->
+    <div v-if="nativeStatus.isNative && !nativeAllReady && !nativeSetupDismissed" class="native-compact">
+      <div class="native-compact__bar">
+        <div class="native-compact__text">
+          <span class="live-dot live-dot--warn" />
+          <span>付款自动记账未完全开启</span>
+        </div>
+        <div class="row" style="gap: 6px">
+          <button
+            v-if="!nativeStatus.smsGranted"
+            type="button"
+            class="btn btn--primary btn--sm"
+            @click="requestAndroidSmsPermission"
+          >
+            1步开启
+          </button>
+          <button
+            v-else-if="!nativeStatus.accessibilityOn"
+            type="button"
+            class="btn btn--primary btn--sm"
+            @click="openAndroidAccessibilitySettings"
+          >
+            开启识屏
+          </button>
+          <button
+            type="button"
+            class="link-btn"
+            @click="nativeSetupExpanded = !nativeSetupExpanded"
+          >
+            {{ nativeSetupExpanded ? '收起' : '更多' }}
+          </button>
+          <button type="button" class="dismiss-btn" aria-label="稍后提醒" @click="nativeSetupDismissed = true">×</button>
+        </div>
       </div>
 
-      <div class="native-row">
-        <div class="native-row__main">
-          <strong>1. 银行卡短信自动记账</strong>
-          <span>直接弹窗点允许即可，不受小米受限设置拦截</span>
+      <div v-if="nativeSetupExpanded" class="native-compact__body">
+        <div class="native-row">
+          <div class="native-row__main">
+            <strong>银行卡短信自动记账</strong>
+            <span>点允许即自动同步银行卡支出与入账</span>
+          </div>
+          <button
+            v-if="nativeStatus.smsGranted"
+            type="button"
+            class="btn btn--soft btn--sm"
+            :disabled="syncingSms"
+            @click="runSmsBackfill"
+          >
+            {{ syncingSms ? '补录中…' : '补录30天' }}
+          </button>
+          <button v-else type="button" class="btn btn--primary btn--sm" @click="requestAndroidSmsPermission">
+            允许短信
+          </button>
         </div>
+
+        <div class="native-row">
+          <div class="native-row__main">
+            <strong>微信 / 支付宝支付页自动识屏</strong>
+            <span>付完款弹出支付成功瞬间自动入账分类</span>
+          </div>
+          <span v-if="nativeStatus.accessibilityOn" class="native-ok">已开启</span>
+          <button v-else type="button" class="btn btn--soft btn--sm" @click="openAndroidAccessibilitySettings">
+            开启识屏
+          </button>
+        </div>
+
+        <div v-if="!nativeStatus.batteryExempt" class="native-row">
+          <div class="native-row__main">
+            <strong>防小米后台清理</strong>
+            <span>保持自动监听长期在线</span>
+          </div>
+          <button type="button" class="btn btn--soft btn--sm" @click="requestAndroidBatteryExemption">
+            开启保活
+          </button>
+        </div>
+
         <button
-          v-if="nativeStatus.smsGranted"
+          v-if="!nativeStatus.accessibilityOn"
           type="button"
-          class="btn btn--soft btn--sm"
-          :disabled="syncingSms"
-          @click="runSmsBackfill"
+          class="native-unlock-link"
+          @click="openAndroidAppDetails"
         >
-          {{ syncingSms ? '补录中…' : '补录30天短信' }}
-        </button>
-        <button v-else type="button" class="btn btn--primary btn--sm" @click="requestAndroidSmsPermission">
-          允许短信
+          小米手机开关灰掉？点此进应用信息 → 右上角 ⋮ 允许受限制设置 ›
         </button>
       </div>
-
-      <div class="native-row">
-        <div class="native-row__main">
-          <strong>2. 微信 / 支付宝支付页自动识屏</strong>
-          <span>扫码付完款弹出「支付成功」瞬间自动记账分类</span>
-        </div>
-        <span v-if="nativeStatus.accessibilityOn" class="native-ok">已开启</span>
-        <button v-else type="button" class="btn btn--soft btn--sm" @click="openAndroidAccessibilitySettings">
-          开启识屏
-        </button>
-      </div>
-
-      <div v-if="!nativeStatus.batteryExempt" class="native-row">
-        <div class="native-row__main">
-          <strong>3. 防小米杀后台（推荐）</strong>
-          <span>忽略电池优化，后台全天候稳定监听不掉线</span>
-        </div>
-        <button type="button" class="btn btn--soft btn--sm" @click="requestAndroidBatteryExemption">
-          开启保活
-        </button>
-      </div>
-
-      <button
-        v-if="!nativeStatus.accessibilityOn"
-        type="button"
-        class="native-unlock-link"
-        @click="openAndroidAppDetails"
-      >
-        小米手机开关灰掉点不了？点此进应用信息 → 右上角 ⋮ 允许受限制设置 ›
-      </button>
     </div>
     <div v-else-if="nativeStatus.isNative && nativeAllReady" class="native-banner native-banner--live">
       <div class="row" style="min-width: 0">
         <span class="live-dot" />
-        <span>自动记账运行中（{{ nativeActiveLabels }}）</span>
+        <span>自动记账守护中（{{ nativeActiveLabels }}）</span>
       </div>
       <button type="button" class="link-btn" :disabled="syncingSms" @click="runSmsBackfill">
-        {{ syncingSms ? '同步中…' : '补录30天短信' }}
+        {{ syncingSms ? '同步中…' : '同步短信' }}
       </button>
     </div>
 
@@ -901,20 +1131,112 @@ onBeforeUnmount(() => {
     </section>
 
     <div class="home-flow">
-      <!-- 核心总览卡：本月可自由支配 + 预算进度 + 四项核心数字 + 快捷记账/转账 -->
+      <!-- 核心决策卡：科学零焦虑大数字 + 1秒语音/文字直记 + 4个时段1点即记胶囊 -->
       <div class="card core-card">
-        <MoneyCard
-          label="本月可自由支配"
-          :amount-cents="overview?.availableToSpendCents ?? 0"
-          :symbol="symbol"
-        />
+        <div class="hero-top">
+          <MoneyCard
+            :label="hasBudget ? '本月可自由支配' : '本月已花'"
+            :amount-cents="hasBudget ? (overview?.availableToSpendCents ?? 0) : (overview?.actualExpenseCents ?? 0)"
+            :negative-tone="hasBudget"
+            :symbol="symbol"
+          />
+          <span
+            v-if="!uiStore.privacyHidden"
+            class="pace-pill"
+            :class="`pace-pill--${safeToSpend.tone}`"
+          >
+            {{ safeToSpend.badge }}
+          </span>
+        </div>
+
+        <p v-if="!uiStore.privacyHidden" class="pace-verdict">
+          <span>{{ safeToSpend.headline }}</span>
+          <button
+            v-if="!hasBudget"
+            type="button"
+            class="pace-adopt"
+            :disabled="quickBudgetBusy"
+            @click="applySmartAutoBudget"
+          >
+            1键智能预算 {{ formatCompactYuan(safeToSpend.recommendedBudgetCents, symbol) }}
+          </button>
+        </p>
 
         <BudgetProgress v-if="hasBudget" :ratio="budgetRatio" :level="budgetLevel" :height="5" />
 
+        <!-- 懒人 0.5 秒极速直记：直接打/说一句回车入账 + 时段智能 1-Tap 胶囊 -->
+        <div class="lazy-dock">
+          <div class="lazy-bar">
+            <span class="lazy-bar__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
+              </svg>
+            </span>
+            <input
+              v-model="lazyInput"
+              type="text"
+              class="lazy-bar__input"
+              placeholder="说或写一句直接记，如 瑞幸 19.9"
+              aria-label="一句话快速记账"
+              @keydown.enter.prevent="submitLazyInput"
+            />
+            <button
+              v-if="lazyPreview"
+              type="button"
+              class="lazy-bar__go"
+              :disabled="lazyBusy"
+              @click="submitLazyInput"
+            >
+              记
+            </button>
+            <button
+              v-else
+              type="button"
+              class="lazy-bar__mic"
+              :class="{ 'is-listening': voiceListening }"
+              :aria-label="voiceListening ? '停止语音记账' : '语音说一句记账'"
+              title="说话直接记账（如：瑞幸十九块九）"
+              @click="toggleVoiceRecord"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" />
+              </svg>
+            </button>
+          </div>
+
+          <div v-if="lazyPreview" class="lazy-preview">
+            <span class="lazy-preview__tag">{{ lazyPreview.categoryName ?? (lazyPreview.type === 'income' ? '收入' : '支出') }}</span>
+            <span class="lazy-preview__note">{{ lazyPreview.note }}</span>
+            <strong class="money" :class="lazyPreview.type === 'income' ? 'amount-income' : ''">
+              {{ lazyPreview.type === 'income' ? '+' : '-' }}{{ formatCompactYuan(lazyPreview.amountCents, symbol) }}
+            </strong>
+            <span class="muted">回车直接记</span>
+          </div>
+
+          <div v-if="lazyChips.length" class="lazy-chips" role="group" aria-label="1点即记常用消费">
+            <button
+              v-for="chip in lazyChips"
+              :key="chip.id"
+              type="button"
+              class="lazy-chip"
+              :disabled="lazyBusy"
+              @click="tapLazyChip(chip)"
+            >
+              <span class="lazy-chip__label">{{ chip.label }}</span>
+              <span class="lazy-chip__amt money">{{ formatCompactYuan(chip.amountCents, symbol) }}</span>
+            </button>
+          </div>
+        </div>
+
         <dl class="core-grid">
-          <div>
+          <div v-if="hasBudget">
             <dt>本月预算</dt>
             <dd class="money">{{ fmt(overview?.monthBudgetCents ?? 0) }}</dd>
+          </div>
+          <div v-else>
+            <dt>今日已花</dt>
+            <dd class="money">{{ fmt(todaySpentCents) }}</dd>
           </div>
           <div>
             <dt>实际支出</dt>
@@ -924,11 +1246,15 @@ onBeforeUnmount(() => {
             <dt>计划支出</dt>
             <dd class="money">{{ fmt(overview?.plannedPendingCents ?? 0) }}</dd>
           </div>
-          <div>
+          <div v-if="hasBudget">
             <dt>预算剩余</dt>
             <dd class="money" :class="{ 'text-danger': (overview?.budgetRemainingCents ?? 0) < 0 }">
               {{ fmt(overview?.budgetRemainingCents ?? 0) }}
             </dd>
+          </div>
+          <div v-else>
+            <dt>本月收入</dt>
+            <dd class="money amount-income">{{ fmt(cashFlow.incomeCents) }}</dd>
           </div>
         </dl>
 
@@ -964,27 +1290,6 @@ onBeforeUnmount(() => {
             </svg>
             转账
           </button>
-        </div>
-
-        <div v-if="!hasBudget" class="quick-budget-wrap">
-          <div class="row row--between">
-            <button type="button" class="link-btn" @click="quickBudgetOpen = !quickBudgetOpen">
-              {{ quickBudgetOpen ? '收起快捷预算' : '一键设本月预算' }}
-            </button>
-            <RouterLink to="/budget" class="muted text-small">自定义预算 ›</RouterLink>
-          </div>
-          <div v-if="quickBudgetOpen" class="quick-budget-pills">
-            <button
-              v-for="(yuan, idx) in quickBudgetOptions"
-              :key="yuan"
-              type="button"
-              class="qb-pill money"
-              :disabled="quickBudgetBusy"
-              @click="applyQuickBudget(yuan)"
-            >
-              {{ idx === 0 && (forecast?.projectedExpenseCents ?? 0) > 0 ? '推荐 ' : '' }}{{ symbol }}{{ yuan.toLocaleString() }}
-            </button>
-          </div>
         </div>
 
         <div class="assets-row">
@@ -1246,9 +1551,16 @@ onBeforeUnmount(() => {
           class="grouped-sec week-card"
         >
           <div class="row row--between">
-            <span class="text-small muted">本周预算</span>
-            <span class="money text-small" :class="week.availableToSpendCents < 0 ? 'text-danger' : ''">
+            <span class="text-small muted">{{ week.budgetCents > 0 ? '本周预算' : '本周已花' }}</span>
+            <span
+              v-if="week.budgetCents > 0"
+              class="money text-small"
+              :class="week.availableToSpendCents < 0 ? 'text-danger' : ''"
+            >
               余 {{ fmt(week.availableToSpendCents) }} / {{ fmt(week.budgetCents) }}
+            </span>
+            <span v-else class="money text-small">
+              {{ fmt(week.spentCents) }}
             </span>
           </div>
         </div>
@@ -1286,9 +1598,15 @@ onBeforeUnmount(() => {
 
         <div class="grouped-sec forecast-card">
           <button type="button" class="forecast-head" @click="forecastExpanded = !forecastExpanded">
-            <span class="text-small muted">预计月底结余（估算值）</span>
-            <span class="money text-small" :class="{ 'text-danger': (forecast?.projectedSurplusCents ?? 0) < 0 }">
-              {{ fmt(forecast?.projectedSurplusCents ?? 0) }} {{ forecastExpanded ? '▴' : '▾' }}
+            <span class="text-small muted">
+              {{ hasBudget ? '预计月底结余（估算值）' : '预计月底支出（估算值）' }}
+            </span>
+            <span
+              class="money text-small"
+              :class="{ 'text-danger': hasBudget && (forecast?.projectedSurplusCents ?? 0) < 0 }"
+            >
+              {{ fmt(hasBudget ? (forecast?.projectedSurplusCents ?? 0) : (forecast?.projectedExpenseCents ?? 0)) }}
+              {{ forecastExpanded ? '▴' : '▾' }}
             </span>
           </button>
           <dl v-if="forecastExpanded" class="forecast-grid">
@@ -1711,8 +2029,245 @@ onBeforeUnmount(() => {
 
 .core-card {
   display: grid;
-  gap: 18px;
-  padding: 24px 22px 18px;
+  gap: 16px;
+  padding: 22px 20px 18px;
+}
+
+.hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pace-pill {
+  flex: none;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.pace-pill--calm {
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+}
+
+.pace-pill--watch {
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+}
+
+.pace-pill--alert {
+  background: var(--color-danger-wash);
+  color: var(--color-danger);
+}
+
+.pace-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  line-height: 1.45;
+  margin-top: -6px;
+}
+
+.pace-adopt {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-transfer);
+  background: var(--color-transfer-wash);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  transition: transform var(--transition-fast), background var(--transition-fast);
+}
+
+.pace-adopt:active {
+  transform: scale(0.96);
+}
+
+/* 懒人 0.5 秒语音/一句话直记 + 4个时段1点即记胶囊 */
+.lazy-dock {
+  display: grid;
+  gap: 9px;
+}
+
+.lazy-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 13px;
+  border-radius: var(--radius-pill);
+  background: var(--color-fill);
+  transition: box-shadow var(--transition-fast);
+}
+
+.lazy-bar:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-transfer) 32%, transparent);
+}
+
+.lazy-bar__icon {
+  display: grid;
+  place-items: center;
+  color: var(--color-transfer);
+  flex: none;
+}
+
+.lazy-bar__input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: var(--font-sm);
+  color: var(--color-text);
+  min-height: 32px;
+}
+
+.lazy-bar__input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.lazy-bar__input:focus {
+  outline: none;
+}
+
+.lazy-bar__mic {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+  background: var(--color-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: transform var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
+}
+
+.lazy-bar__mic:active {
+  transform: scale(0.92);
+}
+
+.lazy-bar__mic.is-listening {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+.lazy-bar__go {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink-cta);
+  color: var(--color-ink-cta-text);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.lazy-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-wash);
+  font-size: var(--font-xs);
+}
+
+.lazy-preview__tag {
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.lazy-preview__note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lazy-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lazy-chip {
+  display: grid;
+  gap: 1px;
+  padding: 7px 6px;
+  border-radius: 13px;
+  background: var(--color-fill);
+  text-align: center;
+  transition: transform var(--transition-fast), background var(--transition-fast);
+}
+
+.lazy-chip:hover {
+  background: var(--color-fill-strong);
+}
+
+.lazy-chip:active {
+  transform: scale(0.95);
+}
+
+.lazy-chip__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lazy-chip__amt {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.native-compact {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+}
+
+.native-compact__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.native-compact__text {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-text);
+  min-width: 0;
+}
+
+.live-dot--warn {
+  background: var(--color-warning);
+}
+
+.native-compact__body {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--color-hairline);
 }
 
 .core-grid {
