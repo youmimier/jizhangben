@@ -42,6 +42,11 @@ class SmsPaymentReceiver : BroadcastReceiver() {
         )
 
         if (added) {
+            CaptureNotifier.showCaptured(
+                context = context,
+                title = "✓ 银行短信已自动记账",
+                subtitle = body.take(42),
+            )
             Toast.makeText(context.applicationContext, "Money Flow 已自动识别银行短信记账", Toast.LENGTH_SHORT).show()
         }
     }

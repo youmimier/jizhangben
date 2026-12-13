@@ -31,6 +31,8 @@ export interface MoneyFlowNativeBridge {
   isAccessibilityEnabled?(): boolean
   openAccessibilitySettings?(): void
   openAppDetailsSettings?(): void
+  isIgnoringBatteryOptimizations?(): boolean
+  requestIgnoreBatteryOptimizations?(): void
   isNotificationAccessEnabled(): boolean
   openNotificationAccessSettings(): void
   drainPendingPayments(): string
@@ -44,6 +46,7 @@ export interface NativeCaptureStatus {
   smsGranted: boolean
   accessibilityOn: boolean
   notificationOn: boolean
+  batteryExempt: boolean
 }
 
 declare global {
@@ -80,13 +83,22 @@ export function openAndroidListenerSettings(): void {
 export function getNativeCaptureStatus(): NativeCaptureStatus {
   const b = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
   if (!b?.isNativeApp?.()) {
-    return { isNative: false, smsGranted: false, accessibilityOn: false, notificationOn: false }
+    return { isNative: false, smsGranted: false, accessibilityOn: false, notificationOn: false, batteryExempt: true }
   }
   return {
     isNative: true,
     smsGranted: Boolean(b.isSmsPermissionGranted?.()),
     accessibilityOn: Boolean(b.isAccessibilityEnabled?.()),
     notificationOn: Boolean(b.isNotificationAccessEnabled?.()),
+    batteryExempt: b.isIgnoringBatteryOptimizations ? Boolean(b.isIgnoringBatteryOptimizations()) : true,
+  }
+}
+
+export function requestAndroidBatteryExemption(): void {
+  try {
+    window.MoneyFlowNative?.requestIgnoreBatteryOptimizations?.()
+  } catch {
+    // ignore
   }
 }
 

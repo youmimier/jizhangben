@@ -134,4 +134,20 @@ describe('Android 通知与银行短信自动识别引擎', () => {
     deleteAutoRule(rule.id)
     expect(listAutoRules()).toHaveLength(0)
   })
+
+  it('存在多张同银行卡片时按 4 位尾号精准匹配对应账户', async () => {
+    const cardA = await createAccount({ name: '招行1234', type: 'bank', initialBalanceCents: 500000 })
+    const cardB = await createAccount({ name: '招行5678', type: 'credit', initialBalanceCents: 0 })
+    const categories = await db.categories.toArray()
+    const accounts = await listAccountsWithBalances()
+
+    const parsed = parsePaymentNotification(
+      '【招商银行】您尾号5678信用卡于12月13日消费人民币128.00元（山姆会员店）',
+      categories,
+      accounts,
+      { baseToday: '2026-12-13' },
+    )
+    expect(parsed?.accountId).toBe(cardB.id)
+    expect(parsed?.accountId).not.toBe(cardA.id)
+  })
 })

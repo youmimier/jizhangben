@@ -27,7 +27,13 @@ import {
   type TrendPoint,
   type YearlyOverview,
 } from '@/services/analyticsService'
-import { currentMonthKey, formatFriendlyDate } from '@/utils/date'
+import {
+  getFinancialDiagnostics,
+  type DetectedSubscription,
+  type FinancialDiagnostics,
+} from '@/services/intelligenceService'
+import { createRecurrence } from '@/services/recurrenceService'
+import { currentMonthKey, formatFriendlyDate, todayKey } from '@/utils/date'
 import { formatCents, percent } from '@/utils/money'
 import type { MonthKey } from '@/types/models'
 
@@ -56,9 +62,36 @@ const incomeStats = ref<CategoryStat[]>([])
 const topExpenses = ref<TopExpenseItem[]>([])
 const comparison = ref<MonthComparison | null>(null)
 const analysis = ref<string[]>([])
+const diagnostics = ref<FinancialDiagnostics | null>(null)
 const trend = ref<TrendPoint[]>([])
 const yearly = ref<YearlyOverview | null>(null)
 const selectedCategoryId = ref<string | null>(null)
+const convertingSubKey = ref<string | null>(null)
+
+async function convertSubscriptionToRecurrence(sub: DetectedSubscription): Promise<void> {
+  if (convertingSubKey.value) return
+  convertingSubKey.value = sub.key
+  try {
+    await createRecurrence({
+      name: sub.name.slice(0, 16),
+      type: 'expense',
+      frequency: 'monthly',
+      interval: 1,
+      startDate: todayKey(),
+      dayOfMonth: sub.typicalDay,
+      amountCents: sub.amountCents,
+      categoryId: sub.categoryId,
+      note: sub.name,
+    })
+    uiStore.bumpDataVersion()
+    uiStore.showToast(`已将「${sub.name}」设为每月 ${sub.typicalDay} 日周期账单`)
+    await load()
+  } catch (error) {
+    uiStore.showToast(error instanceof Error ? error.message : String(error), { tone: 'danger' })
+  } finally {
+    convertingSubKey.value = null
+  }
+}
 
 const pieEl = ref<HTMLDivElement | null>(null)
 const trendEl = ref<HTMLDivElement | null>(null)
@@ -340,13 +373,14 @@ async function load(): Promise<void> {
   ready.value = false
   try {
     if (settingsStore.categories.length === 0) await settingsStore.reload()
-    const [summaryRow, expRow, incRow, topRow, comparisonRow, analysisRows] = await Promise.all([
+    const [summaryRow, expRow, incRow, topRow, comparisonRow, analysisRows, diagRow] = await Promise.all([
       getPeriodSummary(month.value),
       getCategoryStats(month.value, 'expense'),
       getCategoryStats(month.value, 'income'),
       getTopExpenses(month.value, 5),
       getMonthComparison(month.value),
       buildAnalysisLines(month.value, symbol.value),
+      getFinancialDiagnostics(month.value),
     ])
     summary.value = summaryRow
     expenseStats.value = expRow
@@ -354,6 +388,7 @@ async function load(): Promise<void> {
     topExpenses.value = topRow
     comparison.value = comparisonRow
     analysis.value = analysisRows
+    diagnostics.value = diagRow
     syncSelectedCategory()
     await loadTrend()
     await nextTick()
@@ -507,6 +542,81 @@ onBeforeUnmount(() => {
         <p class="money" :class="{ 'stats-hero__neg': (summary?.netCashFlowCents ?? 0) < 0 }">
           {{ fmt(summary?.netCashFlowCents ?? 0) }}
         </p>
+      </div>
+    </div>
+
+    <!-- 智能财务诊断全景：健康评分 + 消费节奏 + 账户支出分布 + 异常与订阅雷达 -->
+    <div v-if="diagnostics" class="card diag-card">
+      <div class="diag-top">
+        <div class="score-ring" :class="`score-ring--${diagnostics.health.tone}`">
+          <strong class="money">{{ diagnostics.health.score }}</strong>
+          <span>{{ diagnostics.health.grade }}</span>
+        </div>
+        <div class="diag-head-main">
+          <div class="row row--between">
+            <h2 class="section-title" style="margin: 0">智能财务诊断</h2>
+            <span v-if="diagnostics.health.runwayDays !== null" class="muted text-small">
+              安全垫约 {{ diagnostics.health.runwayDays }} 天
+            </span>
+          </div>
+          <p class="diag-summary">{{ diagnostics.health.summary }}</p>
+          <p class="muted text-small">
+            消费节奏：{{ diagnostics.rhythm.ratioText }}
+            <template v-if="diagnostics.rhythm.weekdayAvgCents > 0 && diagnostics.rhythm.weekendAvgCents > 0">
+              （工作日均 {{ fmt(diagnostics.rhythm.weekdayAvgCents) }} / 周末均 {{ fmt(diagnostics.rhythm.weekendAvgCents) }}）
+            </template>
+          </p>
+        </div>
+      </div>
+
+      <div v-if="diagnostics.accountShares.length > 1" class="diag-sec">
+        <span class="diag-sec__title">多账户支出占比</span>
+        <div class="acc-share-list">
+          <div v-for="acc in diagnostics.accountShares" :key="acc.accountId" class="acc-share-row">
+            <span class="acc-dot" :style="{ background: acc.color }" />
+            <span class="acc-share-name">{{ acc.name }}</span>
+            <div class="acc-share-track">
+              <div class="acc-share-fill" :style="{ width: `${Math.max(acc.sharePercent, 4)}%`, background: acc.color }" />
+            </div>
+            <span class="muted text-small" style="width: 36px; text-align: right">{{ acc.sharePercent }}%</span>
+            <strong class="money text-small">{{ fmt(acc.amountCents) }}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="diagnostics.anomalies.length" class="diag-sec">
+        <span class="diag-sec__title">异常大额消费提醒</span>
+        <ul class="diag-alerts">
+          <li v-for="item in diagnostics.anomalies" :key="item.transactionId" class="diag-alert-row">
+            <span>
+              <strong>{{ item.title }}</strong>（{{ item.categoryName }}）
+              <span class="muted text-small">高于常规均值 {{ item.ratio }} 倍</span>
+            </span>
+            <strong class="money text-danger">-{{ fmt(item.amountCents) }}</strong>
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="diagnostics.subscriptions.length" class="diag-sec">
+        <span class="diag-sec__title">发现疑似每月固定订阅（一键转周期账单）</span>
+        <ul class="diag-subs">
+          <li v-for="sub in diagnostics.subscriptions" :key="sub.key" class="diag-sub-row">
+            <div class="diag-sub-main">
+              <strong>{{ sub.name }}</strong>
+              <span class="muted text-small">
+                连续 {{ sub.monthsCount }} 个月 · 每月 {{ sub.typicalDay }} 日约 {{ fmt(sub.amountCents) }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="btn btn--soft btn--sm"
+              :disabled="convertingSubKey === sub.key"
+              @click="convertSubscriptionToRecurrence(sub)"
+            >
+              {{ convertingSubKey === sub.key ? '添加中…' : '设为周期' }}
+            </button>
+          </li>
+        </ul>
       </div>
     </div>
 
@@ -1089,5 +1199,141 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: inherit;
   background: var(--color-primary);
+}
+
+/* 智能财务诊断卡 */
+.diag-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: var(--space-3);
+}
+
+.diag-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.score-ring {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 3.5px solid var(--color-primary);
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+}
+
+.score-ring strong {
+  font-size: 20px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.score-ring span {
+  font-size: 10px;
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.score-ring--warning {
+  border-color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+}
+
+.score-ring--danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger-wash);
+  color: var(--color-danger);
+}
+
+.diag-head-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.diag-summary {
+  font-size: var(--font-sm);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.diag-sec {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.diag-sec__title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.acc-share-list,
+.diag-alerts,
+.diag-subs {
+  display: grid;
+  gap: 7px;
+}
+
+.acc-share-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-xs);
+}
+
+.acc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.acc-share-name {
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-share-track {
+  flex: 1;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+.acc-share-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.diag-alert-row,
+.diag-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-size: var(--font-xs);
+}
+
+.diag-sub-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 </style>

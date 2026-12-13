@@ -368,6 +368,13 @@ function matchAccount(
   const defaultAcc = accounts.find((a) => a.isDefault) ?? accounts[0]
   const targetText = `${explicitHint ?? ''} ${text}`.toLowerCase()
 
+  // 0. 银行卡 4 位尾号精准匹配（如短信含「尾号5678」且用户建了「招行5678」）
+  const tailMatch = targetText.match(/(?:尾号|卡号|账户|[(（])\s*(\d{4})/)
+  if (tailMatch?.[1]) {
+    const byTail = accounts.find((acc) => acc.name.includes(tailMatch[1]))
+    if (byTail) return byTail
+  }
+
   // 1. 直接精确命中用户账户名称（长名称优先）
   const sorted = [...accounts].sort((a, b) => b.name.length - a.name.length)
   for (const acc of sorted) {

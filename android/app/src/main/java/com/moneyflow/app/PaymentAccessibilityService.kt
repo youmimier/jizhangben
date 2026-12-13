@@ -100,6 +100,11 @@ class PaymentAccessibilityService : AccessibilityService() {
 
         if (added) {
             val label = if (merchant.isNotBlank()) "$merchant ¥$amount" else "¥$amount"
+            CaptureNotifier.showCaptured(
+                context = this,
+                title = "✓ 已自动记账 · $label",
+                subtitle = "$channel · 点此核对分类与账户",
+            )
             mainHandler.post {
                 Toast.makeText(applicationContext, "Money Flow 已自动记账：$label", Toast.LENGTH_SHORT).show()
             }

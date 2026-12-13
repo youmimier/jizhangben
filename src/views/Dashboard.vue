@@ -25,10 +25,12 @@ import {
   getNativeCaptureStatus,
   openAndroidAccessibilitySettings,
   openAndroidAppDetails,
+  requestAndroidBatteryExemption,
   requestAndroidSmsPermission,
   syncRecentBankSms,
   type NativeCaptureStatus,
 } from '@/services/androidBridge'
+import { getFinancialDiagnostics, type FinancialDiagnostics } from '@/services/intelligenceService'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
 import { isDemoLoaded } from '@/services/demoService'
 import { exportBackupToFile, getLastBackupAt } from '@/services/exportService'
@@ -461,15 +463,21 @@ async function oneTapClipboardCapture(): Promise<void> {
   uiStore.openAutoCapture('parse')
 }
 
-/** 智能周期总结（今日 / 本周 / 本月） */
+/** 智能周期总结（今日 / 本周 / 本月）与财务健康诊断 */
 const summaryPeriod = ref<SummaryPeriod>('month')
 const summaryInsight = ref<PeriodInsight | null>(null)
+const diagnostics = ref<FinancialDiagnostics | null>(null)
 
 async function loadSummaryInsight(): Promise<void> {
-  summaryInsight.value = await getPeriodInsight(summaryPeriod.value, {
-    weekStart: settingsStore.settings.weekStart,
-    symbol: symbol.value,
-  })
+  const [insight, diag] = await Promise.all([
+    getPeriodInsight(summaryPeriod.value, {
+      weekStart: settingsStore.settings.weekStart,
+      symbol: symbol.value,
+    }),
+    getFinancialDiagnostics(budgetStore.month || currentMonthKey()),
+  ])
+  summaryInsight.value = insight
+  diagnostics.value = diag
 }
 
 async function selectSummaryPeriod(period: SummaryPeriod): Promise<void> {
@@ -583,7 +591,10 @@ async function runSmsBackfill(): Promise<void> {
 }
 
 const nativeAllReady = computed(
-  () => nativeStatus.value.smsGranted && nativeStatus.value.accessibilityOn,
+  () =>
+    nativeStatus.value.smsGranted &&
+    nativeStatus.value.accessibilityOn &&
+    nativeStatus.value.batteryExempt,
 )
 
 const nativeActiveLabels = computed(() => {
@@ -713,6 +724,16 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <div v-if="!nativeStatus.batteryExempt" class="native-row">
+        <div class="native-row__main">
+          <strong>3. 防小米杀后台（推荐）</strong>
+          <span>忽略电池优化，后台全天候稳定监听不掉线</span>
+        </div>
+        <button type="button" class="btn btn--soft btn--sm" @click="requestAndroidBatteryExemption">
+          开启保活
+        </button>
+      </div>
+
       <button
         v-if="!nativeStatus.accessibilityOn"
         type="button"
@@ -745,6 +766,7 @@ onBeforeUnmount(() => {
           tabindex="0"
           :aria-pressed="accountStore.selectedAccountId === acc.id"
           @click="accountStore.selectAccount(acc.id)"
+          @dblclick.stop="uiStore.openQuickRecord({ type: 'expense', accountId: acc.id })"
           @keydown.enter.prevent="accountStore.selectAccount(acc.id)"
         >
           <div class="account-tile__top">
@@ -868,7 +890,13 @@ onBeforeUnmount(() => {
         <div class="widget-head">
           <div class="row">
             <span class="section-title" style="margin: 0">智能总结</span>
-            <span class="widget-badge">{{ summaryInsight.rangeLabel }}</span>
+            <span
+              v-if="diagnostics && !uiStore.privacyHidden"
+              class="health-pill"
+              :class="`health-pill--${diagnostics.health.tone}`"
+            >
+              健康 {{ diagnostics.health.score }} 分
+            </span>
           </div>
           <div class="mini-seg" role="tablist" aria-label="总结周期">
             <button
@@ -903,6 +931,23 @@ onBeforeUnmount(() => {
         <ul v-if="summaryInsight.bullets.length && !uiStore.privacyHidden" class="insight-bullets">
           <li v-for="line in summaryInsight.bullets" :key="line">{{ line }}</li>
         </ul>
+
+        <RouterLink
+          v-if="!uiStore.privacyHidden && diagnostics && (diagnostics.anomalies.length || diagnostics.subscriptions.length)"
+          to="/statistics"
+          class="radar-strip"
+        >
+          <span>
+            <template v-if="diagnostics.anomalies.length">
+              ⚠ 发现 {{ diagnostics.anomalies.length }} 笔异常大额支出
+            </template>
+            <template v-if="diagnostics.anomalies.length && diagnostics.subscriptions.length"> · </template>
+            <template v-if="diagnostics.subscriptions.length">
+              发现 {{ diagnostics.subscriptions.length }} 项疑似月度订阅
+            </template>
+          </span>
+          <span>去查看 ›</span>
+        </RouterLink>
 
         <div class="insight-foot">
           <button type="button" class="link-btn" @click="uiStore.openAutoCapture('parse')">
@@ -1673,6 +1718,41 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding-top: 8px;
   border-top: 1px solid var(--color-hairline);
+}
+
+.health-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.health-pill--normal {
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+}
+
+.health-pill--warning {
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+  color: var(--color-warning);
+}
+
+.health-pill--danger {
+  background: var(--color-danger-wash);
+  color: var(--color-danger);
+}
+
+.radar-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  color: var(--color-warning);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* Cash Flow 横条 */
