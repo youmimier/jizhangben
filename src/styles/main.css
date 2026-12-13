@@ -1,0 +1,122 @@
+/* 极简轻量布局：单栏舒适居中 + 大呼吸留白 */
+
+@import './tokens.css';
+@import './base.css';
+@import './components.css';
+
+.app-shell {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page {
+  flex: 1;
+  width: 100%;
+  max-width: var(--layout-max);
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) calc(var(--nav-height) + var(--safe-bottom) + 72px);
+}
+
+@media (min-width: 960px) {
+  .app-shell {
+    flex-direction: row;
+  }
+
+  .app-main {
+    margin-left: var(--sidebar-width);
+  }
+
+  .page {
+    padding: var(--space-6) var(--space-6) var(--space-8);
+  }
+}
+
+/* 统一轻量单栏流式间距（告别拥挤双栏报表） */
+.bento-grid,
+.bento-col {
+  display: grid;
+  gap: 14px;
+}
+
+.card {
+  background: var(--color-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 18px;
+}
+
+.card--flat {
+  box-shadow: none;
+}
+
+.section-title {
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  letter-spacing: 0.03em;
+  margin-bottom: var(--space-2);
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.text-small {
+  font-size: var(--font-sm);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.row--between {
+  justify-content: space-between;
+}
+
+.divider {
+  height: 1px;
+  background: var(--color-hairline);
+  border: none;
+  margin: var(--space-3) 0;
+}
+
+.placeholder-list {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.placeholder-list li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.placeholder-list li::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 50%;
+  background: var(--color-primary-soft);
+  flex: none;
+}

@@ -1,0 +1,308 @@
+<script setup lang="ts">
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import BottomNavigation from '@/components/BottomNavigation.vue'
+import QuickRecordSheet from '@/components/QuickRecordSheet.vue'
+import AutoCaptureSheet from '@/components/AutoCaptureSheet.vue'
+import ToastHost from '@/components/ToastHost.vue'
+import { useUiStore } from '@/stores/uiStore'
+import { useTransactionStore } from '@/stores/transactionStore'
+import { useBudgetStore } from '@/stores/budgetStore'
+import { useAccountStore } from '@/stores/accountStore'
+import { usePlanningStore } from '@/stores/planningStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { commitCapturedPayment, parseCaptureFromQuery } from '@/services/autoCaptureService'
+import { formatCents } from '@/utils/money'
+
+const route = useRoute()
+const router = useRouter()
+const uiStore = useUiStore()
+const transactionStore = useTransactionStore()
+const budgetStore = useBudgetStore()
+const accountStore = useAccountStore()
+const planningStore = usePlanningStore()
+const settingsStore = useSettingsStore()
+
+let handlingCapture = false
+
+function readQueryStr(val: unknown): string | undefined {
+  if (typeof val === 'string') return val
+  if (Array.isArray(val) && typeof val[0] === 'string') return val[0]
+  return undefined
+}
+
+async function handleUrlAutoCapture(): Promise<void> {
+  if (handlingCapture) return
+  const flag = readQueryStr(route.query.capture)
+  if (flag !== '1' && flag !== 'true') return
+
+  handlingCapture = true
+  const rawQuery = {
+    text: readQueryStr(route.query.text),
+    amount: readQueryStr(route.query.amount),
+    merchant: readQueryStr(route.query.merchant),
+    note: readQueryStr(route.query.note),
+    account: readQueryStr(route.query.account),
+    toAccount: readQueryStr(route.query.toAccount),
+    type: readQueryStr(route.query.type),
+    date: readQueryStr(route.query.date),
+    auto: readQueryStr(route.query.auto) !== '0',
+  }
+
+  // 立即清理 URL 参数，避免刷新页面重复入账
+  const cleanQuery = { ...route.query }
+  delete cleanQuery.capture
+  delete cleanQuery.text
+  delete cleanQuery.amount
+  delete cleanQuery.merchant
+  delete cleanQuery.note
+  delete cleanQuery.account
+  delete cleanQuery.toAccount
+  delete cleanQuery.type
+  delete cleanQuery.date
+  delete cleanQuery.auto
+  delete cleanQuery._t
+  await router.replace({ path: route.path, query: cleanQuery })
+
+  try {
+    const parsed = await parseCaptureFromQuery(rawQuery)
+    if (!parsed) {
+      uiStore.openAutoCapture('parse')
+      uiStore.showToast('未识别出有效金额，请在自动记账中心核对', { tone: 'warning' })
+      return
+    }
+
+    if (!rawQuery.auto) {
+      uiStore.openQuickRecord({
+        type: parsed.type,
+        amount: String(parsed.amountCents / 100),
+        categoryId: parsed.categoryId,
+        accountId: parsed.accountId,
+        date: parsed.date,
+        note: parsed.note,
+      })
+      return
+    }
+
+    const res = await commitCapturedPayment(parsed)
+    if (res.status === 'duplicate') {
+      uiStore.showToast('检测到重复支付通知，已自动跳过', { tone: 'info' })
+      return
+    }
+
+    await Promise.all([
+      transactionStore.refresh(),
+      budgetStore.refresh(),
+      planningStore.reload(),
+      accountStore.load(),
+    ])
+    uiStore.bumpDataVersion()
+
+    const sym = settingsStore.currencySymbol
+    const sign = parsed.type === 'income' ? '+' : parsed.type === 'transfer' ? '' : '-'
+    const amtText = `${sign}${formatCents(parsed.amountCents, { symbol: sym })}`
+    const tag = parsed.categoryName ? `${parsed.categoryName} · ${parsed.accountName}` : parsed.accountName
+    const createdId = res.transaction?.id
+
+    uiStore.showToast(`已自动记账 · ${parsed.note} ${amtText}（${tag}）`, {
+      duration: 5000,
+      actionLabel: createdId ? '撤销' : undefined,
+      onAction: createdId
+        ? async () => {
+            await transactionStore.remove(createdId)
+            await Promise.all([
+              transactionStore.refresh(),
+              budgetStore.refresh(),
+              planningStore.reload(),
+              accountStore.load(),
+            ])
+            uiStore.bumpDataVersion()
+            uiStore.showToast('已撤销自动记账', { tone: 'info' })
+          }
+        : undefined,
+    })
+  } catch (error) {
+    uiStore.showToast(error instanceof Error ? error.message : String(error), { tone: 'danger' })
+  } finally {
+    handlingCapture = false
+  }
+}
+
+watch(
+  () => route.query.capture,
+  () => {
+    void handleUrlAutoCapture()
+  },
+  { immediate: true },
+)
+
+/** 设置页自身就是入口，不再显示右上角设置按钮 */
+const showSettingsEntry = computed(() => route.name !== 'settings')
+/** 仅在记账页显示右下角悬浮 + 按钮，其余页面彻底消除遮挡，改为顶栏轻入口 */
+const showFloatingFab = computed(() => route.name === 'transactions')
+const showTopAddBtn = computed(() => route.name !== 'transactions' && route.name !== 'settings' && route.name !== 'dashboard')
+
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  const tag = target?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+  if (event.key === 'n' || event.key === 'N') {
+    if (!uiStore.quickRecordOpen) {
+      event.preventDefault()
+      uiStore.openQuickRecord({ type: 'expense' })
+    }
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
+</script>
+
+<template>
+  <div class="app-shell">
+    <BottomNavigation />
+
+    <div class="app-main">
+      <!-- PWA 新版本更新提示条 -->
+      <div v-if="uiStore.updateAvailable" class="update-banner" role="status">
+        <span>发现新版本，刷新即可体验最新优化</span>
+        <button type="button" class="btn btn--primary btn--sm" @click="uiStore.applyAppUpdate()">
+          立即更新
+        </button>
+      </div>
+
+      <RouterView v-slot="{ Component }">
+        <Transition name="page-fade" mode="out-in">
+          <component :is="Component" :key="route.name" />
+        </Transition>
+      </RouterView>
+    </div>
+
+    <!-- 移动端右上角轻量操作组（无遮挡） -->
+    <div v-if="showSettingsEntry" class="mobile-corner">
+      <button
+        v-if="showTopAddBtn"
+        type="button"
+        class="corner-btn corner-btn--primary"
+        aria-label="记一笔"
+        @click="uiStore.openQuickRecord({ type: 'expense' })"
+      >
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
+      <RouterLink to="/settings" class="corner-btn" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6">
+          <circle cx="12" cy="12" r="3.2" />
+          <path
+            d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09A1.7 1.7 0 0 0 21 10.09H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"
+          />
+        </svg>
+      </RouterLink>
+    </div>
+
+    <!-- 仅在记账页显示悬浮记一笔按钮，彻底避免遮挡首页/统计/存钱金额 -->
+    <button
+      v-if="showFloatingFab"
+      type="button"
+      class="fab global-fab"
+      aria-label="记一笔"
+      @click="uiStore.openQuickRecord({ type: 'expense' })"
+    >
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+        <path d="M12 5v14M5 12h14" />
+      </svg>
+    </button>
+
+    <QuickRecordSheet />
+    <AutoCaptureSheet />
+    <ToastHost />
+  </div>
+</template>
+
+<style scoped>
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px var(--space-4);
+  background: var(--color-primary-wash);
+  border-bottom: 1px solid var(--color-divider);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.mobile-corner {
+  position: fixed;
+  top: calc(var(--safe-top) + 18px);
+  right: 14px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.corner-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-card) 92%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--color-divider);
+  color: var(--color-text-muted);
+  box-shadow: var(--shadow-card);
+  transition: color var(--transition-fast), transform var(--transition-fast);
+}
+
+.corner-btn--primary {
+  background: var(--color-primary);
+  border-color: transparent;
+  color: #fff;
+}
+
+.corner-btn:active {
+  transform: scale(0.94);
+}
+
+.global-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--nav-height) + var(--safe-bottom) + 14px);
+  width: 50px;
+  height: 50px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-primary) 34%, rgba(0, 0, 0, 0.18));
+  z-index: 25;
+  transition: transform var(--transition-fast), filter var(--transition-fast);
+}
+
+.global-fab:active {
+  transform: scale(0.93);
+}
+
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition: opacity 110ms ease;
+}
+
+.page-fade-enter-from,
+.page-fade-leave-to {
+  opacity: 0;
+}
+
+@media (min-width: 960px) {
+  .mobile-corner,
+  .global-fab {
+    display: none;
+  }
+}
+</style>
