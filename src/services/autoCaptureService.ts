@@ -579,26 +579,36 @@ function buildDedupKey(parsed: ParsedPaymentNotification): string {
   ].join('|')
 }
 
-function isDuplicateRecent(fingerprint: string, nowMs = Date.now()): boolean {
+/** 跨通道防重指纹（防止“支付宝/微信识屏”与“银行扣款短信”在 90 秒内对同一笔付款记两次） */
+function buildCrossChannelKey(parsed: ParsedPaymentNotification): string {
+  return `xc|${parsed.date}|${parsed.type}|${parsed.amountCents}`
+}
+
+const CROSS_CHANNEL_WINDOW_MS = 90_000
+
+function isDuplicateRecent(fingerprint: string, crossKey: string, nowMs = Date.now()): boolean {
   try {
     const raw = localStorage.getItem(DEDUP_KEY)
     const map: Record<string, number> = raw ? JSON.parse(raw) : {}
-    const prev = map[fingerprint]
-    return typeof prev === 'number' && nowMs - prev < DEDUP_WINDOW_MS
+    const prevExact = map[fingerprint]
+    if (typeof prevExact === 'number' && nowMs - prevExact < DEDUP_WINDOW_MS) return true
+    const prevCross = map[crossKey]
+    if (typeof prevCross === 'number' && nowMs - prevCross < CROSS_CHANNEL_WINDOW_MS) return true
+    return false
   } catch {
     return false
   }
 }
 
-function recordDedup(fingerprint: string, nowMs = Date.now()): void {
+function recordDedup(fingerprint: string, crossKey: string, nowMs = Date.now()): void {
   try {
     const raw = localStorage.getItem(DEDUP_KEY)
     const map: Record<string, number> = raw ? JSON.parse(raw) : {}
-    // 清理过期指纹
     for (const [k, ts] of Object.entries(map)) {
       if (nowMs - ts > DEDUP_WINDOW_MS * 2) delete map[k]
     }
     map[fingerprint] = nowMs
+    map[crossKey] = nowMs
     localStorage.setItem(DEDUP_KEY, JSON.stringify(map))
   } catch {
     // ignore
@@ -616,7 +626,8 @@ export async function commitCapturedPayment(
   options: { skipDedup?: boolean } = {},
 ): Promise<CommitCaptureResult> {
   const fp = buildDedupKey(parsed)
-  if (!options.skipDedup && isDuplicateRecent(fp)) {
+  const crossKey = buildCrossChannelKey(parsed)
+  if (!options.skipDedup && isDuplicateRecent(fp, crossKey)) {
     return { status: 'duplicate', parsed }
   }
 
@@ -632,7 +643,7 @@ export async function commitCapturedPayment(
     budgetImpact: parsed.type === 'expense',
   })
 
-  recordDedup(fp)
+  recordDedup(fp, crossKey)
   appendCaptureLog({
     id: newId(),
     transactionId: tx.id,

@@ -150,4 +150,30 @@ describe('Android 通知与银行短信自动识别引擎', () => {
     expect(parsed?.accountId).toBe(cardB.id)
     expect(parsed?.accountId).not.toBe(cardA.id)
   })
+
+  it('跨通道智能防重：支付宝识屏与银行扣款短信在 90 秒内命中同一金额自动去重不双记', async () => {
+    await createAccount({ name: '支付宝', type: 'ewallet', initialBalanceCents: 100000 })
+    await createAccount({ name: '招行储蓄卡', type: 'bank', initialBalanceCents: 500000 })
+    const categories = await db.categories.toArray()
+    const accounts = await listAccountsWithBalances()
+
+    const fromAlipay = parsePaymentNotification(
+      '支付宝：向星巴克付款38.50元',
+      categories,
+      accounts,
+      { baseToday: '2026-12-13' },
+    )!
+    const fromBankSms = parsePaymentNotification(
+      '【招商银行】您储蓄卡消费人民币38.50元（星巴克），余额4,961.50元',
+      categories,
+      accounts,
+      { baseToday: '2026-12-13' },
+    )!
+
+    const r1 = await commitCapturedPayment(fromAlipay)
+    const r2 = await commitCapturedPayment(fromBankSms)
+    expect(r1.status).toBe('saved')
+    expect(r2.status).toBe('duplicate')
+    expect(await db.transactions.count()).toBe(1)
+  })
 })

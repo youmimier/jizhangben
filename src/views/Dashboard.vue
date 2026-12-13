@@ -32,6 +32,7 @@ import {
 } from '@/services/androidBridge'
 import { getFinancialDiagnostics, type FinancialDiagnostics } from '@/services/intelligenceService'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
+import { confirmPlanned } from '@/services/plannedService'
 import { setMonthlyBudget } from '@/services/budgetService'
 import { hapticSuccess, hapticTap } from '@/utils/haptic'
 import { isDemoLoaded } from '@/services/demoService'
@@ -484,6 +485,33 @@ async function loadSummaryInsight(): Promise<void> {
 
 const quickBudgetOpen = ref(false)
 const quickBudgetBusy = ref(false)
+const batchConfirmBusy = ref(false)
+
+/** 根据本月已有支出动态推荐一档最贴合的快捷预算（取整到 500 元） */
+const quickBudgetOptions = computed<number[]>(() => {
+  const projected = forecast.value?.projectedExpenseCents ?? 0
+  const base = [3000, 5000, 8000, 10000]
+  if (projected <= 0) return base
+  const smartYuan = Math.max(1500, Math.ceil(projected / 100 / 500) * 500)
+  const merged = [smartYuan, ...base.filter((v) => v !== smartYuan)].slice(0, 4)
+  return merged
+})
+
+async function confirmAllUpcomingPlans(): Promise<void> {
+  if (batchConfirmBusy.value || upcomingPlans.value.length === 0) return
+  batchConfirmBusy.value = true
+  try {
+    const list = [...upcomingPlans.value]
+    for (const plan of list) {
+      await confirmPlanned(plan.id)
+    }
+    await afterPlanConfirmed()
+    hapticSuccess()
+    uiStore.showToast(`已一键确认 ${list.length} 笔到期计划入账`)
+  } finally {
+    batchConfirmBusy.value = false
+  }
+}
 
 async function applyQuickBudget(yuan: number): Promise<void> {
   if (quickBudgetBusy.value) return
@@ -920,14 +948,14 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="quickBudgetOpen" class="quick-budget-pills">
             <button
-              v-for="yuan in [3000, 5000, 8000, 10000]"
+              v-for="(yuan, idx) in quickBudgetOptions"
               :key="yuan"
               type="button"
               class="qb-pill money"
               :disabled="quickBudgetBusy"
               @click="applyQuickBudget(yuan)"
             >
-              {{ symbol }}{{ yuan.toLocaleString() }}
+              {{ idx === 0 && (forecast?.projectedExpenseCents ?? 0) > 0 ? '推荐 ' : '' }}{{ symbol }}{{ yuan.toLocaleString() }}
             </button>
           </div>
         </div>
@@ -1199,7 +1227,18 @@ onBeforeUnmount(() => {
         <div class="grouped-sec">
           <div class="row row--between">
             <span class="text-small muted">即将到期</span>
-            <RouterLink to="/transactions?tab=plans" class="link-btn">管理</RouterLink>
+            <div class="row" style="gap: 10px">
+              <button
+                v-if="upcomingPlans.length >= 2"
+                type="button"
+                class="link-btn"
+                :disabled="batchConfirmBusy"
+                @click="confirmAllUpcomingPlans"
+              >
+                {{ batchConfirmBusy ? '确认中…' : '全部确认' }}
+              </button>
+              <RouterLink to="/transactions?tab=plans" class="link-btn">管理</RouterLink>
+            </div>
           </div>
           <ul v-if="upcomingPlans.length" class="grouped-list" style="margin-top: 6px">
             <li v-for="plan in upcomingPlans" :key="plan.id" class="upcoming-row">

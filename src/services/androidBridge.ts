@@ -258,8 +258,12 @@ export async function syncRecentBankSms(days = 30): Promise<SyncSmsResult> {
 
   const cutoffDate = localDateKeyFromMs(Date.now() - (days + 2) * 86_400_000)
   const existingTx = await db.transactions.where('date').aboveOrEqual(cutoffDate).toArray()
-  const existingKeys = new Set(
+  // 同时按「日期+类型+金额」去重，避免微信/支付宝识屏已记录的消费在短信补录时重复入账
+  const existingExactKeys = new Set(
     existingTx.map((tx) => `${tx.date}|${tx.type}|${tx.amountCents}|${tx.note.trim().toLowerCase().slice(0, 10)}`),
+  )
+  const existingAmountKeys = new Set(
+    existingTx.map((tx) => `${tx.date}|${tx.type}|${tx.amountCents}`),
   )
 
   let imported = 0
@@ -274,14 +278,16 @@ export async function syncRecentBankSms(days = 30): Promise<SyncSmsResult> {
       skipped += 1
       continue
     }
-    const key = `${parsed.date}|${parsed.type}|${parsed.amountCents}|${parsed.note.trim().toLowerCase().slice(0, 10)}`
-    if (existingKeys.has(key)) {
+    const exactKey = `${parsed.date}|${parsed.type}|${parsed.amountCents}|${parsed.note.trim().toLowerCase().slice(0, 10)}`
+    const amountKey = `${parsed.date}|${parsed.type}|${parsed.amountCents}`
+    if (existingExactKeys.has(exactKey) || existingAmountKeys.has(amountKey)) {
       skipped += 1
       continue
     }
     const res = await commitCapturedPayment(parsed, { skipDedup: true })
     if (res.status === 'saved') {
-      existingKeys.add(key)
+      existingExactKeys.add(exactKey)
+      existingAmountKeys.add(amountKey)
       imported += 1
     } else {
       skipped += 1

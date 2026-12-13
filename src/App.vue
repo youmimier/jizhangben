@@ -11,8 +11,15 @@ import { useBudgetStore } from '@/stores/budgetStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { usePlanningStore } from '@/stores/planningStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { commitCapturedPayment, parseCaptureFromQuery } from '@/services/autoCaptureService'
-import { drainNativeCapturedPayments, isNativeAndroidApp } from '@/services/androidBridge'
+import { commitCapturedPayment, parseCaptureFromQuery, setupQuickAccountKit } from '@/services/autoCaptureService'
+import {
+  drainNativeCapturedPayments,
+  getNativeCaptureStatus,
+  isNativeAndroidApp,
+  syncRecentBankSms,
+} from '@/services/androidBridge'
+import { createSnapshot } from '@/services/exportService'
+import { db } from '@/db/db'
 import { formatCents } from '@/utils/money'
 
 const route = useRoute()
@@ -174,6 +181,70 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 }
 
 let drainingNative = false
+let syncingAutoSms = false
+
+const AUTO_KIT_KEY = 'moneyflow:auto-kit-done:v1'
+const AUTO_SMS_TS_KEY = 'moneyflow:auto-sms-sync-ts:v1'
+const AUTO_SNAPSHOT_TS_KEY = 'moneyflow:auto-snapshot-ts:v1'
+const AUTO_SMS_INTERVAL_MS = 5 * 60 * 1000
+const AUTO_SNAPSHOT_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+
+async function runAutoBackgroundTasks(forceSms = false): Promise<void> {
+  // 1. 全自动 7 天滚动本地快照（有 >= 5 笔数据时静默保护，最多保留 3 份）
+  try {
+    const lastSnap = Number(localStorage.getItem(AUTO_SNAPSHOT_TS_KEY) || '0')
+    if (Date.now() - lastSnap > AUTO_SNAPSHOT_INTERVAL_MS) {
+      const count = await db.transactions.count()
+      if (count >= 5) {
+        await createSnapshot('manual')
+        localStorage.setItem(AUTO_SNAPSHOT_TS_KEY, String(Date.now()))
+      }
+    }
+  } catch {
+    // ignore background snapshot errors
+  }
+
+  if (!isNativeAndroidApp()) return
+
+  // 2. Android 原生首次打开自动配齐「支付宝 / 微信零钱 / 银行卡」
+  try {
+    if (!localStorage.getItem(AUTO_KIT_KEY)) {
+      const added = await setupQuickAccountKit()
+      localStorage.setItem(AUTO_KIT_KEY, '1')
+      if (added > 0) {
+        await accountStore.load()
+        uiStore.bumpDataVersion()
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. 已授权短信时全自动补扫近 30 天遗漏的银行短信（自动去重，即使曾被杀后台也零漏记）
+  const status = getNativeCaptureStatus()
+  if (status.smsGranted && !syncingAutoSms) {
+    const lastSmsTs = Number(localStorage.getItem(AUTO_SMS_TS_KEY) || '0')
+    if (forceSms || Date.now() - lastSmsTs > AUTO_SMS_INTERVAL_MS) {
+      syncingAutoSms = true
+      try {
+        const res = await syncRecentBankSms(30)
+        localStorage.setItem(AUTO_SMS_TS_KEY, String(Date.now()))
+        if (res.imported > 0) {
+          await Promise.all([
+            transactionStore.refresh(),
+            budgetStore.refresh(),
+            planningStore.reload(),
+            accountStore.load(),
+          ])
+          uiStore.bumpDataVersion()
+          uiStore.showToast(`已自动同步 ${res.imported} 笔银行卡短信账单并分类`, { duration: 4000 })
+        }
+      } finally {
+        syncingAutoSms = false
+      }
+    }
+  }
+}
 
 async function syncNativePayments(): Promise<void> {
   if (!isNativeAndroidApp() || drainingNative) return
@@ -207,11 +278,18 @@ async function syncNativePayments(): Promise<void> {
 function onVisibilityChange(): void {
   if (document.visibilityState === 'visible') {
     void syncNativePayments()
+    void runAutoBackgroundTasks(false)
   }
+}
+
+function onNativeStatusChanged(): void {
+  void syncNativePayments()
+  void runAutoBackgroundTasks(true)
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('moneyflow-native-status', onNativeStatusChanged)
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.__onAndroidPaymentCaptured = () => {
     void syncNativePayments()
@@ -220,10 +298,12 @@ onMounted(() => {
     triggerShortcutAction(action)
   }
   void syncNativePayments()
+  void runAutoBackgroundTasks(false)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('moneyflow-native-status', onNativeStatusChanged)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   delete window.__onAndroidPaymentCaptured
   delete window.__onAndroidShortcut
