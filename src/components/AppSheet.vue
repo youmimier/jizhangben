@@ -139,12 +139,10 @@ onBeforeUnmount(() => lockScroll(false))
   display: flex;
   flex-direction: column;
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
-  border-bottom: none;
-  border-radius: 22px 22px 0 0;
+  border-radius: 26px 26px 0 0;
   box-shadow: var(--shadow-float);
   padding-bottom: var(--safe-bottom);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .sheet__panel.is-dragging {
@@ -156,18 +154,17 @@ onBeforeUnmount(() => lockScroll(false))
 }
 
 .sheet__grabber {
-  width: 36px;
-  height: 4px;
+  width: 38px;
+  height: 4.5px;
   border-radius: var(--radius-pill);
   background: var(--color-divider);
-  margin: 8px auto 0;
+  margin: 9px auto 0;
   flex: none;
 }
 
 @media (min-width: 640px) {
   .sheet__panel {
-    border-bottom: 1px solid var(--color-divider);
-    border-radius: var(--radius-lg);
+    border-radius: 24px;
   }
 
   .sheet__grabber {
@@ -203,12 +200,12 @@ onBeforeUnmount(() => lockScroll(false))
 
 .sheet-enter-active,
 .sheet-leave-active {
-  transition: opacity 180ms ease;
+  transition: opacity 200ms ease;
 }
 
 .sheet-enter-active .sheet__panel,
 .sheet-leave-active .sheet__panel {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .sheet-enter-from,
@@ -218,6 +215,6 @@ onBeforeUnmount(() => lockScroll(false))
 
 .sheet-enter-from .sheet__panel,
 .sheet-leave-to .sheet__panel {
-  transform: translateY(28px);
+  transform: translateY(36px);
 }
 </style>

@@ -1,4 +1,4 @@
-/* 极简轻量布局：单栏舒适居中 + 大呼吸留白 */
+/* Apple HIG 空间节奏：慷慨留白、无边框纯净卡片、大标题层级 */
 
 @import './tokens.css';
 @import './base.css';
@@ -23,7 +23,7 @@
   width: 100%;
   max-width: var(--layout-max);
   margin: 0 auto;
-  padding: var(--space-4) var(--space-4) calc(var(--nav-height) + var(--safe-bottom) + 72px);
+  padding: 16px 16px calc(var(--nav-height) + var(--safe-bottom) + 76px);
 }
 
 @media (min-width: 960px) {
@@ -36,22 +36,21 @@
   }
 
   .page {
-    padding: var(--space-6) var(--space-6) var(--space-8);
+    padding: 28px 32px 48px;
   }
 }
 
-/* 统一轻量单栏流式间距（告别拥挤双栏报表） */
 .bento-grid,
 .bento-col {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .card {
   background: var(--color-card);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: 18px;
+  padding: 20px;
 }
 
 .card--flat {
@@ -59,17 +58,18 @@
 }
 
 .section-title {
-  font-size: var(--font-xs);
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-text-muted);
-  letter-spacing: 0.03em;
+  letter-spacing: -0.005em;
   margin-bottom: var(--space-2);
 }
 
 .page-title {
-  font-size: 20px;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
 }
 
 .muted {
@@ -91,7 +91,7 @@
 }
 
 .divider {
-  height: 1px;
+  height: 0.5px;
   background: var(--color-hairline);
   border: none;
   margin: var(--space-3) 0;
@@ -113,10 +113,10 @@
 
 .placeholder-list li::before {
   content: '';
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
   margin-top: 8px;
   border-radius: 50%;
-  background: var(--color-primary-soft);
+  background: var(--color-primary);
   flex: none;
 }

@@ -180,8 +180,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySystemBars(isDark: Boolean) {
-        val bg = if (isDark) Color.parseColor("#0E1217") else Color.parseColor("#F3F5F8")
-        val navBg = if (isDark) Color.parseColor("#161C24") else Color.parseColor("#FFFFFF")
+        val bg = if (isDark) Color.parseColor("#000000") else Color.parseColor("#F2F2F7")
+        val navBg = if (isDark) Color.parseColor("#1C1C1E") else Color.parseColor("#FFFFFF")
         window.statusBarColor = bg
         window.navigationBarColor = navBg
         val ctrl = WindowCompat.getInsetsController(window, window.decorView)
@@ -444,6 +444,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "2.4.0"
+        fun getAppVersion(): String = "2.5.0"
     }
 }

@@ -283,10 +283,17 @@ async function onCsvImported(): Promise<void> {
       <div v-if="activeTab === 'parse'" class="ac-panel">
         <div class="quick-bar">
           <button type="button" class="btn btn--primary btn--sm" @click="pasteFromClipboard">
-            📋 读剪贴板识账
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="2" width="8" height="4" rx="1" />
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+            </svg>
+            读剪贴板识账
           </button>
           <button type="button" class="btn btn--soft btn--sm" @click="openCsvImporter">
-            📂 导入支付宝/微信账单
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+            </svg>
+            导入支付宝/微信账单
           </button>
         </div>
 
@@ -530,16 +537,23 @@ async function onCsvImported(): Promise<void> {
 
 .sample-chip {
   font-size: 11px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--color-primary-wash);
-  color: var(--color-primary);
+  background: var(--color-fill);
+  color: var(--color-text);
   font-weight: 500;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.sample-chip:hover {
+  background: var(--color-transfer-wash);
+  color: var(--color-transfer);
 }
 
 .ac-textarea {
   min-height: 76px;
   font-size: var(--font-sm);
+  resize: none;
 }
 
 .preview-list {
@@ -550,10 +564,10 @@ async function onCsvImported(): Promise<void> {
 .preview-card {
   display: grid;
   gap: 8px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  border-radius: 16px;
   background: var(--color-bg);
-  border: 1px solid var(--color-divider);
+  border: none;
 }
 
 .preview-card__head {
@@ -565,10 +579,10 @@ async function onCsvImported(): Promise<void> {
 
 .src-badge {
   font-size: 10px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
+  border: none;
   color: var(--color-text-muted);
   white-space: nowrap;
 }
@@ -676,7 +690,7 @@ async function onCsvImported(): Promise<void> {
 .link-btn {
   font-size: var(--font-xs);
   font-weight: 600;
-  color: var(--color-primary);
+  color: var(--color-transfer);
   white-space: nowrap;
 }
 

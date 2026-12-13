@@ -1,57 +1,57 @@
-/* 通用控件：按钮、输入、分段切换、列表、标签 */
+/* Apple HIG 通用控件：胶囊主按钮、44pt 触控热区、原生 UISegmentedControl */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   font-size: var(--font-sm);
-  font-weight: 500;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast),
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast),
     transform var(--transition-fast);
   white-space: nowrap;
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.965);
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
+/* Apple 标志性黑曜石（深色模式纯白）胶囊主操作 */
 .btn--primary {
-  background: var(--color-primary);
-  color: #fff;
-}
-
-[data-theme='dark'] .btn--primary {
-  color: #0f1612;
-  font-weight: 600;
+  background: var(--color-ink-cta);
+  color: var(--color-ink-cta-text);
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-primary) 88%, #000);
+  opacity: 0.88;
 }
 
 .btn--ghost {
-  background: transparent;
-  border-color: var(--color-divider);
+  background: var(--color-fill);
   color: var(--color-text);
 }
 
 .btn--ghost:hover:not(:disabled) {
-  background: var(--color-primary-wash);
+  background: var(--color-fill-strong);
 }
 
 .btn--soft {
-  background: var(--color-primary-wash);
-  color: var(--color-primary);
+  background: var(--color-fill);
+  color: var(--color-text);
+}
+
+.btn--soft:hover:not(:disabled) {
+  background: var(--color-fill-strong);
 }
 
 .btn--danger {
@@ -64,25 +64,30 @@
 }
 
 .btn--sm {
-  min-height: 32px;
-  padding: 0 var(--space-3);
+  min-height: 34px;
+  padding: 0 13px;
   font-size: var(--font-xs);
 }
 
 .icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   display: inline-grid;
   place-items: center;
   border-radius: var(--radius-pill);
-  color: var(--color-text-muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  color: var(--color-text);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
   flex: none;
 }
 
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
 .icon-btn:hover {
-  background: var(--color-primary-wash);
-  color: var(--color-primary);
+  background: var(--color-card-elevated);
 }
 
 .field {
@@ -91,7 +96,8 @@
 }
 
 .field__label {
-  font-size: var(--font-sm);
+  font-size: var(--font-xs);
+  font-weight: 500;
   color: var(--color-text-muted);
 }
 
@@ -109,55 +115,52 @@
 .select,
 .textarea {
   width: 100%;
-  min-height: 42px;
-  padding: 8px 12px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-divider);
+  min-height: 44px;
+  padding: 9px 14px;
+  background: var(--color-fill);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-size: var(--font-md);
   transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-[data-theme='dark'] .input,
-[data-theme='dark'] .select,
-[data-theme='dark'] .textarea {
-  background: color-mix(in srgb, var(--color-card) 70%, var(--color-bg));
 }
 
 .input:focus,
 .select:focus,
 .textarea:focus {
   outline: none;
-  border-color: var(--color-primary);
+  background: var(--color-card);
+  border-color: var(--color-transfer);
 }
 
 .input--amount {
   font-size: var(--font-xl);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: right;
   padding-right: var(--space-4);
 }
 
 .textarea {
-  min-height: 72px;
+  min-height: 76px;
   resize: vertical;
 }
 
+/* 原生 iOS UISegmentedControl 质感 */
 .segmented {
   display: inline-flex;
-  background: var(--color-primary-wash);
+  background: var(--color-fill);
   border-radius: var(--radius-pill);
-  padding: 2px;
+  padding: 2.5px;
   gap: 2px;
 }
 
 .segmented button {
-  font-size: var(--font-sm);
+  font-size: var(--font-xs);
+  font-weight: 500;
   color: var(--color-text-muted);
   padding: 6px 14px;
   border-radius: var(--radius-pill);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -165,11 +168,12 @@
   background: var(--color-card);
   color: var(--color-text);
   font-weight: 600;
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1), 0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
 [data-theme='dark'] .segmented button.active {
-  background: var(--color-card-elevated);
+  background: #3a3a3c;
+  color: #fff;
 }
 
 .chip {
@@ -179,9 +183,9 @@
   white-space: nowrap;
   font-size: var(--font-xs);
   color: var(--color-text-muted);
-  background: var(--color-primary-wash);
+  background: var(--color-fill);
   border-radius: var(--radius-pill);
-  padding: 3px 10px;
+  padding: 4px 10px;
 }
 
 .chip--warn {
@@ -191,7 +195,7 @@
 
 .chip--danger {
   color: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  background: var(--color-danger-wash);
 }
 
 .list {
@@ -205,19 +209,14 @@
   gap: var(--space-3);
   width: 100%;
   text-align: left;
-  padding: var(--space-3);
+  padding: 13px 16px;
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md);
-  transition: border-color var(--transition-fast), transform var(--transition-fast);
-}
-
-.list-item:hover {
-  border-color: var(--color-primary-soft);
+  transition: background var(--transition-fast), transform var(--transition-fast);
 }
 
 .list-item:active {
-  transform: scale(0.996);
+  background: var(--color-card-elevated);
 }
 
 .list-item__main {
@@ -230,6 +229,7 @@
 .list-item__title {
   font-size: var(--font-md);
   font-weight: 500;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -247,6 +247,7 @@
   font-size: var(--font-md);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 

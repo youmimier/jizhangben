@@ -1179,14 +1179,24 @@ onMounted(async () => {
 
 .tx-card-list {
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 .tx-card-list li + li {
-  border-top: 1px solid var(--color-hairline);
+  position: relative;
+}
+
+.tx-card-list li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 66px;
+  right: 0;
+  height: 0.5px;
+  background: var(--color-hairline);
+  z-index: 2;
 }
 
 .tx-row-item {

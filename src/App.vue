@@ -323,11 +323,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <RouterView v-slot="{ Component }">
-        <Transition name="page-fade" mode="out-in">
-          <component :is="Component" :key="route.name" />
-        </Transition>
-      </RouterView>
+      <RouterView />
     </div>
 
     <!-- 移动端右上角轻量操作组（无遮挡） -->
@@ -396,58 +392,46 @@ onBeforeUnmount(() => {
 }
 
 .corner-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--color-card) 92%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--color-divider);
-  color: var(--color-text-muted);
+  background: color-mix(in srgb, var(--color-card) 86%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  color: var(--color-text);
   box-shadow: var(--shadow-card);
   transition: color var(--transition-fast), transform var(--transition-fast);
 }
 
 .corner-btn--primary {
-  background: var(--color-primary);
-  border-color: transparent;
-  color: #fff;
+  background: var(--color-ink-cta);
+  color: var(--color-ink-cta-text);
 }
 
 .corner-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.92);
 }
 
 .global-fab {
   position: fixed;
-  right: 16px;
-  bottom: calc(var(--nav-height) + var(--safe-bottom) + 14px);
-  width: 50px;
-  height: 50px;
+  right: 18px;
+  bottom: calc(var(--nav-height) + var(--safe-bottom) + 16px);
+  width: 52px;
+  height: 52px;
   border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: #fff;
+  background: var(--color-ink-cta);
+  color: var(--color-ink-cta-text);
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-primary) 34%, rgba(0, 0, 0, 0.18));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
   z-index: 25;
-  transition: transform var(--transition-fast), filter var(--transition-fast);
+  transition: transform var(--transition-fast), opacity var(--transition-fast);
 }
 
 .global-fab:active {
-  transform: scale(0.93);
-}
-
-.page-fade-enter-active,
-.page-fade-leave-active {
-  transition: opacity 110ms ease;
-}
-
-.page-fade-enter-from,
-.page-fade-leave-to {
-  opacity: 0;
+  transform: scale(0.92);
 }
 
 @media (min-width: 960px) {

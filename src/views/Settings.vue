@@ -53,7 +53,7 @@ const accountSheetOpen = ref(false)
 const editingAccount = ref<AccountWithBalance | null>(null)
 const isNative = isNativeAndroidApp()
 const appVersion = computed(() =>
-  isNative ? window.MoneyFlowNative?.getAppVersion?.() || '2.4.0' : '2.4.0 Web',
+  isNative ? window.MoneyFlowNative?.getAppVersion?.() || '2.5.0' : '2.5.0 Web',
 )
 
 function openCreateAccount(): void {
@@ -1148,10 +1148,10 @@ onMounted(async () => {
 
 .switch {
   appearance: none;
-  width: 42px;
-  height: 24px;
+  width: 50px;
+  height: 30px;
   border-radius: var(--radius-pill);
-  background: var(--color-divider);
+  background: var(--color-fill-strong);
   position: relative;
   cursor: pointer;
   transition: background var(--transition-fast);
@@ -1161,14 +1161,14 @@ onMounted(async () => {
 .switch::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
+  top: 2px;
+  left: 2px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: #fff;
-  transition: transform var(--transition-fast);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.08);
 }
 
 .switch:checked {
@@ -1176,7 +1176,7 @@ onMounted(async () => {
 }
 
 .switch:checked::after {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
 .form__actions {
@@ -1211,7 +1211,7 @@ onMounted(async () => {
   gap: var(--space-2);
   justify-items: start;
   padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-divider);
+  border-top: 0.5px solid var(--color-divider);
 }
 
 .backup-status {
@@ -1228,7 +1228,7 @@ onMounted(async () => {
   display: grid;
   gap: var(--space-2);
   padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-divider);
+  border-top: 0.5px solid var(--color-divider);
 }
 
 .snapshot-list {
@@ -1386,6 +1386,6 @@ onMounted(async () => {
 .about-link {
   font-size: var(--font-xs);
   font-weight: 600;
-  color: var(--color-primary);
+  color: var(--color-transfer);
 }
 </style>

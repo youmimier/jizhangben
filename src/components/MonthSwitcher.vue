@@ -37,22 +37,36 @@ const isCurrent = computed(() => props.month === currentMonthKey())
 .month-switcher {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
+  box-shadow: var(--shadow-card);
   border-radius: var(--radius-pill);
   padding: 2px;
+}
+
+.month-switcher .icon-btn {
+  background: transparent;
+  box-shadow: none;
+  width: 30px;
+  height: 30px;
+  color: var(--color-text-muted);
+}
+
+.month-switcher .icon-btn:hover {
+  background: var(--color-fill);
+  color: var(--color-text);
 }
 
 .month-switcher__label {
   font-size: var(--font-sm);
   font-weight: 600;
-  padding: 0 var(--space-2);
+  letter-spacing: -0.015em;
+  padding: 0 8px;
   white-space: nowrap;
 }
 
 .month-switcher__label--back {
-  color: var(--color-primary);
-  font-weight: 500;
+  color: var(--color-transfer);
+  font-weight: 600;
 }
 </style>

@@ -539,7 +539,11 @@ async function confirmDelete(): Promise<void> {
       <!-- 一句话智能闪记（支持小米输入法语音转文字，回车 1 秒自动分类+匹配账户入账） -->
       <div v-if="!isEditing" class="flash-bar">
         <div class="flash-input-wrap">
-          <span class="flash-icon" aria-hidden="true">✨</span>
+          <span class="flash-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+            </svg>
+          </span>
           <input
             v-model="flashText"
             class="flash-input"
@@ -845,19 +849,22 @@ async function confirmDelete(): Promise<void> {
 .flash-input-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px 4px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-  border: 1px solid var(--color-divider);
+  gap: 8px;
+  padding: 5px 8px 5px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-fill);
+  border: none;
+  transition: box-shadow var(--transition-fast);
 }
 
 .flash-input-wrap:focus-within {
-  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-transfer) 32%, transparent);
 }
 
 .flash-icon {
-  font-size: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--color-transfer);
   flex: none;
 }
 
@@ -930,15 +937,20 @@ async function confirmDelete(): Promise<void> {
 /* ----------------------------- Wallet 染色头部 ----------------------------- */
 
 .wallet-stage {
-  background: var(--stage-color);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--stage-color) 90%, #ffffff) 0%,
+    var(--stage-color) 58%,
+    color-mix(in srgb, var(--stage-color) 86%, #000) 100%
+  );
   color: #fff;
-  border-radius: var(--radius-md);
-  padding: 12px 14px 14px;
+  border-radius: 20px;
+  padding: 14px 16px 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
-  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 200ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .stage-tabs {
@@ -975,6 +987,7 @@ async function confirmDelete(): Promise<void> {
   font-size: 24px;
   font-weight: 700;
   opacity: 0.92;
+  letter-spacing: 0.06em;
   white-space: nowrap;
 }
 
@@ -1051,16 +1064,17 @@ async function confirmDelete(): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--color-divider);
-  background: var(--color-bg);
+  border: none;
+  background: var(--color-fill);
   font-size: var(--font-xs);
   color: var(--color-text-muted);
+  transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .acc-pill.active {
-  border-color: var(--stage-color);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--stage-color) 65%, transparent);
   background: var(--stage-wash);
   color: var(--color-text);
   font-weight: 600;
@@ -1103,12 +1117,14 @@ async function confirmDelete(): Promise<void> {
   font-size: var(--font-xs);
   padding: 6px 8px;
   background: var(--color-card);
+  border: none;
+  border-radius: 12px;
 }
 
 .swap-btn {
-  width: 34px;
-  height: 38px;
-  border-radius: var(--radius-sm);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
   background: var(--color-transfer-wash);
   color: var(--color-transfer);
   font-size: 16px;
@@ -1140,10 +1156,11 @@ async function confirmDelete(): Promise<void> {
 }
 
 .key {
-  min-height: 40px;
-  border-radius: var(--radius-sm);
+  min-height: 42px;
+  border-radius: 12px;
   background: var(--color-card);
-  border: 1px solid var(--color-divider);
+  border: none;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
   font-size: var(--font-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;

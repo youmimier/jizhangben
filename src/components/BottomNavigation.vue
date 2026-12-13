@@ -153,10 +153,10 @@ async function cycleTheme(): Promise<void> {
   right: 0;
   bottom: 0;
   z-index: 30;
-  background: color-mix(in srgb, var(--color-card) 90%, transparent);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  border-top: 1px solid var(--color-hairline);
+  background: color-mix(in srgb, var(--color-card) 78%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+  border-top: 0.5px solid var(--color-hairline);
   padding-bottom: var(--safe-bottom);
 }
 
@@ -174,15 +174,20 @@ async function cycleTheme(): Promise<void> {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   height: 100%;
   font-size: 10px;
+  font-weight: 500;
   color: var(--color-text-muted);
-  transition: color var(--transition-fast);
+  transition: color var(--transition-fast), transform var(--transition-fast);
+}
+
+.nav-item:active {
+  transform: scale(0.92);
 }
 
 .nav-item.is-active {
-  color: var(--color-primary);
+  color: var(--color-transfer);
   font-weight: 600;
 }
 
@@ -214,47 +219,48 @@ async function cycleTheme(): Promise<void> {
   }
 
   .sidebar__cta {
-    min-height: 38px;
-    border-radius: var(--radius-sm);
-    background: var(--color-primary);
-    color: #fff;
+    min-height: 40px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink-cta);
+    color: var(--color-ink-cta-text);
     font-size: var(--font-sm);
     font-weight: 600;
-    transition: opacity var(--transition-fast);
+    transition: opacity var(--transition-fast), transform var(--transition-fast);
   }
 
-  :global([data-theme='dark']) .sidebar__cta {
-    color: #0f1612;
+  .sidebar__cta:active {
+    transform: scale(0.97);
   }
 
   .sidebar__cta:hover {
-    opacity: 0.92;
+    opacity: 0.88;
   }
 
   .sidebar__nav {
     display: grid;
-    gap: 2px;
+    gap: 3px;
   }
 
   .sidebar__link {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 10px;
+    padding: 9px 12px;
     border-radius: var(--radius-sm);
     font-size: var(--font-sm);
+    font-weight: 500;
     color: var(--color-text-muted);
     transition: background var(--transition-fast), color var(--transition-fast);
   }
 
   .sidebar__link:hover {
     color: var(--color-text);
-    background: var(--color-hairline);
+    background: var(--color-fill);
   }
 
   .sidebar__link.is-active {
-    color: var(--color-primary);
-    background: var(--color-primary-wash);
+    color: var(--color-transfer);
+    background: var(--color-transfer-wash);
     font-weight: 600;
   }
 

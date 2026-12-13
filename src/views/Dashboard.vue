@@ -872,13 +872,21 @@ onBeforeUnmount(() => {
           :disabled="quickKitBusy"
           @click="applyQuickAccountKit"
         >
-          <span class="account-tile__plus">⚡</span>
+          <span class="account-tile__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+            </svg>
+          </span>
           <span class="account-tile__add-label">一键配齐</span>
-          <span class="account-tile__sub">支付宝/微信/银行卡</span>
+          <span class="account-tile__sub">支付宝 · 微信 · 银行卡</span>
         </button>
 
         <button type="button" class="account-tile account-tile--add" @click="openCreateAccount">
-          <span class="account-tile__plus">+</span>
+          <span class="account-tile__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </span>
           <span class="account-tile__add-label">添加账户</span>
         </button>
       </div>
@@ -930,6 +938,9 @@ onBeforeUnmount(() => {
             class="btn btn--primary core-actions__main"
             @click="uiStore.openQuickRecord({ type: 'expense', accountId: accountStore.selectedAccountId ?? undefined })"
           >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
             记一笔
           </button>
           <button
@@ -938,13 +949,19 @@ onBeforeUnmount(() => {
             title="一键读取剪贴板短信/支付宝自动识账"
             @click="oneTapClipboardCapture"
           >
-            ⚡ 识账
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+            </svg>
+            识账
           </button>
           <button
             type="button"
             class="btn btn--transfer"
             @click="uiStore.openQuickRecord({ type: 'transfer', accountId: accountStore.selectedAccountId ?? undefined })"
           >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 16V4m0 0L3 8m4-4 4 4M17 8v12m0 0 4-4m-4 4-4-4" />
+            </svg>
             转账
           </button>
         </div>
@@ -952,7 +969,7 @@ onBeforeUnmount(() => {
         <div v-if="!hasBudget" class="quick-budget-wrap">
           <div class="row row--between">
             <button type="button" class="link-btn" @click="quickBudgetOpen = !quickBudgetOpen">
-              {{ quickBudgetOpen ? '收起快捷预算' : '⚡ 一键设本月预算' }}
+              {{ quickBudgetOpen ? '收起快捷预算' : '一键设本月预算' }}
             </button>
             <RouterLink to="/budget" class="muted text-small">自定义预算 ›</RouterLink>
           </div>
@@ -1034,7 +1051,7 @@ onBeforeUnmount(() => {
         >
           <span>
             <template v-if="diagnostics.anomalies.length">
-              ⚠ 发现 {{ diagnostics.anomalies.length }} 笔异常大额支出
+              发现 {{ diagnostics.anomalies.length }} 笔异常大额支出
             </template>
             <template v-if="diagnostics.anomalies.length && diagnostics.subscriptions.length"> · </template>
             <template v-if="diagnostics.subscriptions.length">
@@ -1380,7 +1397,7 @@ onBeforeUnmount(() => {
 .link-btn {
   font-size: var(--font-xs);
   font-weight: 600;
-  color: var(--color-primary);
+  color: var(--color-transfer);
 }
 
 .dismiss-btn {
@@ -1509,38 +1526,59 @@ onBeforeUnmount(() => {
 }
 
 .account-tile {
-  flex: 0 0 144px;
-  min-height: 82px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 152px;
+  min-height: 88px;
+  padding: 12px 14px;
+  border-radius: 20px;
   background: linear-gradient(
-    135deg,
-    var(--acc-color, #00a86b) 0%,
-    color-mix(in srgb, var(--acc-color, #00a86b) 82%, #000) 100%
+    145deg,
+    color-mix(in srgb, var(--acc-color, #24a148) 92%, #ffffff) 0%,
+    var(--acc-color, #24a148) 52%,
+    color-mix(in srgb, var(--acc-color, #24a148) 84%, #000) 100%
   );
   color: #fff;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 4px;
+  gap: 5px;
   cursor: pointer;
   user-select: none;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--acc-color, #00a86b) 24%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--acc-color, #24a148) 22%, transparent);
   transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.account-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 12% 8%, rgba(255, 255, 255, 0.24), transparent 55%);
+  pointer-events: none;
 }
 
 @media (min-width: 640px) {
   .account-tile {
-    flex: 0 0 162px;
+    flex: 0 0 168px;
   }
 }
 
 .account-tile:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .account-tile.is-active {
-  box-shadow: 0 0 0 2.5px var(--color-card), 0 0 0 4.5px var(--acc-color, #00a86b);
+  box-shadow: 0 0 0 2.5px var(--color-bg), 0 0 0 4.5px var(--acc-color, #24a148);
+}
+
+.account-tile__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--color-fill);
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
 }
 
 .account-tile__top {
@@ -1593,36 +1631,43 @@ onBeforeUnmount(() => {
 }
 
 .account-tile--kit {
-  flex: 0 0 132px;
-  background: var(--color-primary-wash);
-  color: var(--color-primary);
-  border: 1.5px dashed color-mix(in srgb, var(--color-primary) 45%, transparent);
-  box-shadow: none;
+  flex: 0 0 138px;
+  background: var(--color-card);
+  color: var(--color-text);
+  box-shadow: var(--shadow-card);
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
+}
+
+.account-tile--kit::before,
+.account-tile--add::before {
+  display: none;
+}
+
+.account-tile--kit .account-tile__icon {
+  background: var(--color-transfer-wash);
+  color: var(--color-transfer);
 }
 
 .account-tile__sub {
   font-size: 10px;
-  opacity: 0.85;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
 .account-tile--add {
-  flex: 0 0 96px;
+  flex: 0 0 98px;
   background: var(--color-card);
   color: var(--color-text-muted);
-  border: 1.5px dashed var(--color-divider);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .account-tile--add:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-text);
 }
 
 .account-tile__plus {
@@ -1661,13 +1706,13 @@ onBeforeUnmount(() => {
 
 .home-flow {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .core-card {
   display: grid;
-  gap: 16px;
-  padding: 20px 20px 16px;
+  gap: 18px;
+  padding: 24px 22px 18px;
 }
 
 .core-grid {
@@ -1709,14 +1754,13 @@ onBeforeUnmount(() => {
 }
 
 .btn--transfer {
-  background: var(--color-transfer-wash);
+  background: var(--color-fill);
   color: var(--color-transfer);
   font-weight: 600;
-  min-width: 84px;
 }
 
 .btn--transfer:hover {
-  background: color-mix(in srgb, var(--color-transfer) 18%, var(--color-card));
+  background: var(--color-transfer-wash);
 }
 
 .quick-budget-wrap {
@@ -1800,7 +1844,7 @@ onBeforeUnmount(() => {
 
 .mini-seg {
   display: inline-flex;
-  background: var(--color-bg);
+  background: var(--color-fill);
   border-radius: var(--radius-pill);
   padding: 2px;
   gap: 2px;
@@ -1811,13 +1855,14 @@ onBeforeUnmount(() => {
   padding: 3px 9px;
   border-radius: var(--radius-pill);
   color: var(--color-text-muted);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .mini-seg button.active {
   background: var(--color-card);
-  color: var(--color-primary);
+  color: var(--color-text);
   font-weight: 600;
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
 }
 
 .insight-headline {
@@ -2087,7 +2132,17 @@ onBeforeUnmount(() => {
 }
 
 .grouped-list li + li {
-  border-top: 1px solid var(--color-hairline);
+  position: relative;
+}
+
+.grouped-list li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 46px;
+  right: 0;
+  height: 0.5px;
+  background: var(--color-hairline);
 }
 
 .recent-btn {
