@@ -34,6 +34,7 @@ export interface MoneyFlowNativeBridge {
   isNotificationAccessEnabled(): boolean
   openNotificationAccessSettings(): void
   drainPendingPayments(): string
+  scanRecentBankSms?(days: number): string
   getPendingCount(): number
   getAppVersion(): string
 }
@@ -202,4 +203,68 @@ export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> 
   }
 
   return { saved, duplicates, ignored }
+}
+
+export interface SyncSmsResult {
+  imported: number
+  skipped: number
+}
+
+/**
+ * 一键扫描手机最近 N 天银行消费/入账短信，自动匹配账户分类并基于数据库已有记录去重导入。
+ */
+export async function syncRecentBankSms(days = 30): Promise<SyncSmsResult> {
+  const bridge = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
+  if (!bridge?.scanRecentBankSms) return { imported: 0, skipped: 0 }
+
+  let rawItems: NativeCapturedNotification[] = []
+  try {
+    const parsed = JSON.parse(bridge.scanRecentBankSms(days))
+    if (Array.isArray(parsed)) rawItems = parsed as NativeCapturedNotification[]
+  } catch {
+    return { imported: 0, skipped: 0 }
+  }
+
+  if (rawItems.length === 0) return { imported: 0, skipped: 0 }
+
+  let accounts = await listAccountsWithBalances()
+  if (accounts.length <= 1) {
+    await setupQuickAccountKit()
+    accounts = await listAccountsWithBalances()
+  }
+  const categories = await db.categories.toArray()
+
+  const cutoffDate = localDateKeyFromMs(Date.now() - (days + 2) * 86_400_000)
+  const existingTx = await db.transactions.where('date').aboveOrEqual(cutoffDate).toArray()
+  const existingKeys = new Set(
+    existingTx.map((tx) => `${tx.date}|${tx.type}|${tx.amountCents}|${tx.note.trim().toLowerCase().slice(0, 10)}`),
+  )
+
+  let imported = 0
+  let skipped = 0
+
+  for (const item of rawItems) {
+    const combined = [item.title, item.text].filter(Boolean).join(' ').trim()
+    const parsed = parsePaymentNotification(combined, categories, accounts, {
+      baseToday: localDateKeyFromMs(item.timestamp),
+    })
+    if (!parsed) {
+      skipped += 1
+      continue
+    }
+    const key = `${parsed.date}|${parsed.type}|${parsed.amountCents}|${parsed.note.trim().toLowerCase().slice(0, 10)}`
+    if (existingKeys.has(key)) {
+      skipped += 1
+      continue
+    }
+    const res = await commitCapturedPayment(parsed, { skipDedup: true })
+    if (res.status === 'saved') {
+      existingKeys.add(key)
+      imported += 1
+    } else {
+      skipped += 1
+    }
+  }
+
+  return { imported, skipped }
 }

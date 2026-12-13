@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.Telephony
 import android.text.TextUtils
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -255,12 +256,67 @@ class MainActivity : AppCompatActivity() {
             return PaymentQueue.drain(this@MainActivity)
         }
 
+        /**
+         * 一键扫描手机收件箱近 N 天银行消费/入账短信，返回 JSON 数组供前端自动解析补录并去重。
+         */
+        @JavascriptInterface
+        fun scanRecentBankSms(days: Int): String {
+            if (!isSmsPermissionGranted()) return "[]"
+            val safeDays = days.coerceIn(1, 90)
+            val cutoffMs = System.currentTimeMillis() - safeDays * 86_400_000L
+            val results = org.json.JSONArray()
+            val paymentKw = listOf("消费", "支出", "支付", "付款", "扣款", "扣费", "刷卡", "收入", "入账", "到账", "工资", "退款", "转出", "转入")
+            val ignoreKw = listOf("验证码", "校验码", "动态密码", "确认码", "取件码", "登录密码", "退订", "回T")
+            val amountRe = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:元|RMB|CNY)|[¥￥]\s*\d+(?:\.\d{1,2})?""", RegexOption.IGNORE_CASE)
+
+            try {
+                val cursor = contentResolver.query(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+                    "${Telephony.Sms.DATE} >= ?",
+                    arrayOf(cutoffMs.toString()),
+                    "${Telephony.Sms.DATE} DESC",
+                )
+                cursor?.use { c ->
+                    val idxId = c.getColumnIndex(Telephony.Sms._ID)
+                    val idxAddr = c.getColumnIndex(Telephony.Sms.ADDRESS)
+                    val idxBody = c.getColumnIndex(Telephony.Sms.BODY)
+                    val idxDate = c.getColumnIndex(Telephony.Sms.DATE)
+                    var scanned = 0
+                    while (c.moveToNext() && scanned < 300 && results.length() < 80) {
+                        scanned += 1
+                        val body = if (idxBody >= 0) c.getString(idxBody)?.trim().orEmpty() else ""
+                        if (body.length < 8) continue
+                        if (ignoreKw.any { body.contains(it) }) continue
+                        if (!paymentKw.any { body.contains(it) }) continue
+                        if (!amountRe.containsMatchIn(body)) continue
+
+                        val id = if (idxId >= 0) c.getString(idxId).orEmpty() else scanned.toString()
+                        val addr = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
+                        val ts = if (idxDate >= 0) c.getLong(idxDate) else System.currentTimeMillis()
+
+                        val obj = org.json.JSONObject().apply {
+                            put("id", "sms-$id")
+                            put("pkg", "android.sms")
+                            put("title", if (addr.isNotBlank()) "银行短信($addr)" else "银行短信")
+                            put("text", body)
+                            put("timestamp", ts)
+                        }
+                        results.put(obj)
+                    }
+                }
+            } catch (_: Exception) {
+                return "[]"
+            }
+            return results.toString()
+        }
+
         @JavascriptInterface
         fun getPendingCount(): Int {
             return PaymentQueue.count(this@MainActivity)
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.1.0"
+        fun getAppVersion(): String = "1.2.0"
     }
 }

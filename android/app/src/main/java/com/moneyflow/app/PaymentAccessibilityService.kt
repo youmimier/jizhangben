@@ -9,8 +9,8 @@ import android.widget.Toast
 
 /**
  * 支付成功页实时识屏服务（对标钱迹 / 一木记账核心方案）。
- * 仅在支付宝 / 微信 / 云闪付 / 美团的「支付成功 / 付款成功」页面生效，
- * 自动读取屏幕上的金额、商户与付款方式并静默入账，彻底解决扫码付款不弹通知栏的痛点。
+ * 覆盖微信支付、支付宝、云闪付、美团、京东、淘宝的「支付成功 / 付款成功 / 转账成功」页面，
+ * 自动提取屏幕上的金额、商户与付款渠道并静默入账。
  */
 class PaymentAccessibilityService : AccessibilityService() {
 
@@ -21,21 +21,24 @@ class PaymentAccessibilityService : AccessibilityService() {
     companion object {
         private const val COOLDOWN_MS = 30_000L
 
-        private val SUCCESS_ANCHORS = listOf("支付成功", "付款成功", "收款成功", "转账成功", "交易成功")
-        private val PENDING_BLOCKERS = listOf("确认付款", "立即付款", "立即支付", "请输入支付密码", "指纹支付", "面容支付", "去支付")
+        private val SUCCESS_ANCHORS = listOf("支付成功", "付款成功", "收款成功", "转账成功", "交易成功", "支付完成")
+        private val PENDING_BLOCKERS = listOf(
+            "确认付款", "立即付款", "立即支付", "请输入支付密码", "指纹支付", "面容支付", "去支付", "输入密码",
+        )
 
         private val IGNORE_LABELS = setOf(
-            "完成", "支付成功", "付款成功", "收款成功", "转账成功", "交易成功",
-            "账单详情", "查看详情", "付款方式", "支付方式", "优惠", "立减",
-            "商家服务", "服务通知", "全部账单", "返回商家", "关闭", "知道了",
-            "去看看", "领积分", "摇一摇", "开发票", "联系商户",
+            "完成", "支付成功", "付款成功", "收款成功", "转账成功", "交易成功", "支付完成",
+            "账单详情", "查看详情", "付款方式", "支付方式", "优惠", "立减", "实付",
+            "商家服务", "服务通知", "全部账单", "返回商家", "关闭", "知道了", "查看订单",
+            "去看看", "领积分", "摇一摇", "开发票", "联系商户", "继续逛逛", "返回首页",
         )
 
         private val CHANNEL_HINTS = listOf(
             "花呗", "余额宝", "零钱通", "微信零钱", "零钱",
             "招商银行", "工商银行", "建设银行", "农业银行", "中国银行",
             "交通银行", "浦发银行", "中信银行", "平安银行", "民生银行",
-            "光大银行", "兴业银行", "广发银行", "邮储银行", "信用卡", "储蓄卡",
+            "光大银行", "兴业银行", "广发银行", "邮储银行", "招行", "工行", "建行", "农行",
+            "信用卡", "储蓄卡", "银行卡",
         )
 
         private val CURRENCY_STRICT = Regex("""^[¥￥]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)$""")
@@ -47,9 +50,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val root = rootInActiveWindow ?: return
 
-        val texts = ArrayList<String>(64)
+        val texts = ArrayList<String>(72)
         try {
-            collectTexts(root, texts, 150)
+            collectTexts(root, texts, 160)
         } finally {
             @Suppress("DEPRECATION")
             root.recycle()
@@ -57,7 +60,6 @@ class PaymentAccessibilityService : AccessibilityService() {
 
         if (texts.isEmpty()) return
 
-        // 必须是已完成的支付结果页，排除“确认付款/输密码”待支付弹窗
         val hasSuccess = texts.any { t -> SUCCESS_ANCHORS.any { t.contains(it) } }
         if (!hasSuccess) return
         val isPendingDialog = texts.any { t -> PENDING_BLOCKERS.any { t.contains(it) } }
@@ -114,6 +116,12 @@ class PaymentAccessibilityService : AccessibilityService() {
         if (!text.isNullOrEmpty() && text.length <= 60) {
             out.add(text)
         }
+        val desc = node.contentDescription?.toString()?.trim()
+        if (!desc.isNullOrEmpty() && desc != text && desc.length <= 40 &&
+            (desc.contains("¥") || desc.contains("￥") || desc.contains("支付成功") || desc.contains("付款成功"))
+        ) {
+            out.add(desc)
+        }
         val childCount = node.childCount
         for (i in 0 until childCount) {
             if (out.size >= limit) break
@@ -128,7 +136,6 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
 
     private fun extractAmount(texts: List<String>): String? {
-        // 1. 优先找带 ¥ / ￥ 的独立金额节点（过滤优惠/立减）
         for (i in texts.indices) {
             val t = texts[i]
             val prev = if (i > 0) texts[i - 1] else ""
@@ -141,7 +148,6 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if ((clean.toDoubleOrNull() ?: 0.0) > 0.0) return clean
             }
         }
-        // 2. 兼容部分版本人民币符号和数字拆成两个节点（如 "￥" + "38.50"）
         for (i in texts.indices) {
             val t = texts[i]
             val prev = if (i > 0) texts[i - 1] else ""
@@ -156,7 +162,6 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
 
     private fun extractMerchant(texts: List<String>, pkg: String): String {
-        // 1. 显式标签「收款方 / 商户」后一项
         for (i in 0 until texts.size - 1) {
             val t = texts[i]
             if (t == "收款方" || t == "商户" || t == "商品" || t.startsWith("收款方")) {
@@ -164,7 +169,6 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if (isCandidateMerchant(next)) return next
             }
         }
-        // 2. 锚点「支付成功 / 付款成功」附近的非按钮非金额文本（微信和支付宝均把商户名放在此处）
         val anchorIdx = texts.indexOfFirst { t -> SUCCESS_ANCHORS.any { t.contains(it) } }
         if (anchorIdx >= 0) {
             val window = ((anchorIdx + 1) until minOf(texts.size, anchorIdx + 6)).toList() +
@@ -174,7 +178,14 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if (isCandidateMerchant(candidate)) return candidate
             }
         }
-        return if (pkg == "com.tencent.mm") "微信消费" else "支付宝消费"
+        return when (pkg) {
+            "com.tencent.mm" -> "微信消费"
+            "com.eg.android.AlipayGphone" -> "支付宝消费"
+            "com.sankuai.meituan" -> "美团消费"
+            "com.jingdong.app.mall" -> "京东购物"
+            "com.taobao.taobao" -> "淘宝购物"
+            else -> "消费"
+        }
     }
 
     private fun isCandidateMerchant(text: String): Boolean {

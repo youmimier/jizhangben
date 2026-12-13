@@ -41,7 +41,15 @@ jobs:
           mkdir -p android/app/src/main/assets/www
           cp -r dist/* android/app/src/main/assets/www/
 
-      - name: Generate signing keystore
+      - name: Restore or generate persistent signing keystore
+        uses: actions/cache@v4
+        id: keystore-cache
+        with:
+          path: /tmp/moneyflow-release.keystore
+          key: moneyflow-android-keystore-v1
+
+      - name: Generate signing keystore if missing
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
         run: |
           keytool -genkeypair -v \
             -keystore /tmp/moneyflow-release.keystore \

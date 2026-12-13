@@ -26,6 +26,7 @@ import {
   openAndroidAccessibilitySettings,
   openAndroidAppDetails,
   requestAndroidSmsPermission,
+  syncRecentBankSms,
   type NativeCaptureStatus,
 } from '@/services/androidBridge'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
@@ -557,6 +558,29 @@ watch(
 )
 
 const nativeStatus = ref<NativeCaptureStatus>(getNativeCaptureStatus())
+const syncingSms = ref(false)
+
+async function runSmsBackfill(): Promise<void> {
+  if (syncingSms.value) return
+  syncingSms.value = true
+  try {
+    const res = await syncRecentBankSms(30)
+    if (res.imported > 0) {
+      await Promise.all([
+        budgetStore.refresh(),
+        transactionStore.refresh(),
+        planningStore.reload(),
+        accountStore.load(),
+      ])
+      uiStore.bumpDataVersion()
+      uiStore.showToast(`已从近 30 天银行短信自动补录 ${res.imported} 笔并分类！`, { duration: 4500 })
+    } else {
+      uiStore.showToast('近 30 天银行短信已全部同步，无新增账单', { tone: 'info' })
+    }
+  } finally {
+    syncingSms.value = false
+  }
+}
 
 const nativeAllReady = computed(
   () => nativeStatus.value.smsGranted && nativeStatus.value.accessibilityOn,
@@ -664,7 +688,15 @@ onBeforeUnmount(() => {
           <strong>1. 银行卡短信自动记账</strong>
           <span>直接弹窗点允许即可，不受小米受限设置拦截</span>
         </div>
-        <span v-if="nativeStatus.smsGranted" class="native-ok">已开启</span>
+        <button
+          v-if="nativeStatus.smsGranted"
+          type="button"
+          class="btn btn--soft btn--sm"
+          :disabled="syncingSms"
+          @click="runSmsBackfill"
+        >
+          {{ syncingSms ? '补录中…' : '补录30天短信' }}
+        </button>
         <button v-else type="button" class="btn btn--primary btn--sm" @click="requestAndroidSmsPermission">
           允许短信
         </button>
@@ -691,8 +723,13 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div v-else-if="nativeStatus.isNative && nativeAllReady" class="native-banner native-banner--live">
-      <span class="live-dot" />
-      <span>付款自动记账运行中（{{ nativeActiveLabels }}）</span>
+      <div class="row" style="min-width: 0">
+        <span class="live-dot" />
+        <span>自动记账运行中（{{ nativeActiveLabels }}）</span>
+      </div>
+      <button type="button" class="link-btn" :disabled="syncingSms" @click="runSmsBackfill">
+        {{ syncingSms ? '同步中…' : '补录30天短信' }}
+      </button>
     </div>
 
     <!-- Wallet 标志性顶部多账户彩卡区 -->
@@ -1283,7 +1320,7 @@ onBeforeUnmount(() => {
 }
 
 .native-banner--live {
-  justify-content: flex-start;
+  justify-content: space-between;
   background: var(--color-card);
   color: var(--color-primary);
   font-weight: 500;

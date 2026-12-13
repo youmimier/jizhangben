@@ -6,4 +6,4 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_description"
     android:notificationTimeout="300"
-    android:packageNames="com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.sankuai.meituan" />
+    android:packageNames="com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.sankuai.meituan,com.jingdong.app.mall,com.taobao.taobao" />

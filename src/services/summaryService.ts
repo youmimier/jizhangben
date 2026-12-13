@@ -5,7 +5,7 @@
 
 import { db } from '@/db/db'
 import { listAccountsWithBalances } from '@/services/accountService'
-import { addDays, addMonths, currentMonthKey, monthKeyOf, todayKey, weekRangeOf } from '@/utils/date'
+import { addDays, addMonths, currentMonthKey, daysInMonth, monthKeyOf, todayKey, weekRangeOf } from '@/utils/date'
 import { formatCents, percent, sumCents } from '@/utils/money'
 import type { DateKey, Transaction } from '@/types/models'
 
@@ -81,10 +81,11 @@ export async function getPeriodInsight(
   const symbol = options.symbol ?? '¥'
   const { start, end, prevStart, prevEnd, label, rangeLabel } = rangeForPeriod(period, today, weekStart)
 
-  const [allInRange, categories, accounts] = await Promise.all([
+  const [allInRange, categories, accounts, monthBudget] = await Promise.all([
     db.transactions.where('date').between(prevStart, end, true, true).toArray(),
     db.categories.toArray(),
     listAccountsWithBalances(),
+    period === 'month' ? db.budgets.get(`budget-month-${monthKeyOf(today) || currentMonthKey()}`) : Promise.resolve(undefined),
   ])
 
   const curTx: Transaction[] = []
@@ -107,26 +108,32 @@ export async function getPeriodInsight(
   const catMap = new Map(categories.map((c) => [c.id, c]))
   const accMap = new Map(accounts.map((a) => [a.id, a]))
 
-  // 主力分类
-  const byCat = new Map<string, number>()
+  // 主力分类与笔数
+  const byCat = new Map<string, { total: number; count: number }>()
   const byAcc = new Map<string, number>()
   let maxTx: Transaction | null = null
 
   for (const tx of curExpenses) {
-    if (tx.categoryId) byCat.set(tx.categoryId, (byCat.get(tx.categoryId) ?? 0) + tx.amountCents)
+    if (tx.categoryId) {
+      const prev = byCat.get(tx.categoryId) ?? { total: 0, count: 0 }
+      prev.total += tx.amountCents
+      prev.count += 1
+      byCat.set(tx.categoryId, prev)
+    }
     if (tx.accountId) byAcc.set(tx.accountId, (byAcc.get(tx.accountId) ?? 0) + tx.amountCents)
     if (!maxTx || tx.amountCents > maxTx.amountCents) maxTx = tx
   }
 
-  const topCatEntry = [...byCat.entries()].sort((a, b) => b[1] - a[1])[0]
+  const topCatEntry = [...byCat.entries()].sort((a, b) => b[1].total - a[1].total)[0]
   const topCategory = topCatEntry
     ? {
         name: catMap.get(topCatEntry[0])?.name ?? '未分类',
         color: catMap.get(topCatEntry[0])?.color ?? '#00A86B',
-        amountCents: topCatEntry[1],
-        sharePercent: percent(topCatEntry[1], expenseCents),
+        amountCents: topCatEntry[1].total,
+        sharePercent: percent(topCatEntry[1].total, expenseCents),
       }
     : null
+  const topCatCount = topCatEntry?.[1].count ?? 0
 
   const topAccEntry = [...byAcc.entries()].sort((a, b) => b[1] - a[1])[0]
   const topAccount = topAccEntry
@@ -154,7 +161,28 @@ export async function getPeriodInsight(
     const expStr = formatCents(expenseCents, { symbol })
     headline = `${label}共消费 ${curExpenses.length} 笔，合计 ${expStr}`
     if (topCategory) {
-      bullets.push(`花得最多：${topCategory.name} ${formatCents(topCategory.amountCents, { symbol })}（占 ${topCategory.sharePercent}%）`)
+      const avgPart =
+        topCatCount >= 2 ? `，${topCatCount} 笔均价 ${formatCents(Math.round(topCategory.amountCents / topCatCount), { symbol })}` : ''
+      bullets.push(`花得最多：${topCategory.name} ${formatCents(topCategory.amountCents, { symbol })}（占 ${topCategory.sharePercent}%${avgPart}）`)
+    }
+    if (period === 'month' && monthBudget && monthBudget.totalAmountCents > 0) {
+      const month = monthKeyOf(today) || currentMonthKey()
+      const totalDays = daysInMonth(month)
+      const passedDays = Math.min(totalDays, Number(today.slice(8, 10)) || 1)
+      const daysLeft = Math.max(0, totalDays - passedDays)
+      const remaining = monthBudget.totalAmountCents - expenseCents
+      const usedPct = percent(expenseCents, monthBudget.totalAmountCents)
+      const timePct = percent(passedDays, totalDays)
+      if (remaining < 0) {
+        bullets.push(`预算预警：已超出本月预算 ${formatCents(-remaining, { symbol })}`)
+      } else if (daysLeft > 0) {
+        const dailyAllow = Math.floor(remaining / daysLeft)
+        if (usedPct > timePct + 15) {
+          bullets.push(`节奏偏快（已用 ${usedPct}%）：余下 ${daysLeft} 天建议日均 ≤ ${formatCents(dailyAllow, { symbol })}`)
+        } else {
+          bullets.push(`预算健康（已用 ${usedPct}%）：余下 ${daysLeft} 天日均可花 ${formatCents(dailyAllow, { symbol })}`)
+        }
+      }
     }
     if (topAccount && accounts.length > 1) {
       bullets.push(`主力账户：${topAccount.name} 支出 ${formatCents(topAccount.amountCents, { symbol })}（占 ${topAccount.sharePercent}%）`)
@@ -184,6 +212,6 @@ export async function getPeriodInsight(
     topAccount,
     largestExpense,
     headline,
-    bullets: bullets.slice(0, 3),
+    bullets: bullets.slice(0, 4),
   }
 }

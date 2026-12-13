@@ -7,6 +7,7 @@ import {
   drainNativeCapturedPayments,
   isAndroidListenerEnabled,
   isNativeAndroidApp,
+  syncRecentBankSms,
 } from '@/services/androidBridge'
 
 function ensureLocalStorage(): void {
@@ -98,5 +99,45 @@ describe('Android 原生通知桥接层', () => {
     const wechat = accounts.find((a) => a.name === '微信零钱')
     expect(alipay?.balanceCents).toBe(-1990)
     expect(wechat?.balanceCents).toBe(-4200)
+  })
+
+  it('一键补录近 30 天银行短信自动解析、匹配分类且重复点击自动去重', async () => {
+    const smsList = [
+      {
+        id: 'sms-1',
+        pkg: 'android.sms',
+        title: '银行短信(95555)',
+        text: '【招商银行】您账户1234于12月10日12:15在星巴克快捷支付消费人民币38.50元，余额9,961.50元。',
+        timestamp: new Date('2026-12-10T12:15:00').getTime(),
+      },
+      {
+        id: 'sms-2',
+        pkg: 'android.sms',
+        title: '银行短信(95588)',
+        text: '【工商银行】您尾号8888储蓄卡收入(工资)12,000.00元',
+        timestamp: new Date('2026-12-05T09:00:00').getTime(),
+      },
+    ]
+
+    ;(globalThis as unknown as { window: Record<string, unknown> }).window = {
+      MoneyFlowNative: {
+        isNativeApp: () => true,
+        isSmsPermissionGranted: () => true,
+        isNotificationAccessEnabled: () => false,
+        openNotificationAccessSettings: () => {},
+        drainPendingPayments: () => '[]',
+        scanRecentBankSms: () => JSON.stringify(smsList),
+        getPendingCount: () => 0,
+        getAppVersion: () => '1.2.0',
+      },
+    }
+
+    const first = await syncRecentBankSms(30)
+    expect(first.imported).toBe(2)
+
+    // 再次点击补录，已入库的短信应 100% 去重跳过
+    const second = await syncRecentBankSms(30)
+    expect(second.imported).toBe(0)
+    expect(second.skipped).toBe(2)
   })
 })

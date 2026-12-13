@@ -15,6 +15,7 @@ import { addDays, formatFriendlyDate, todayKey } from '@/utils/date'
 import { formatCents, toYuanString } from '@/utils/money'
 import { applyKeypadKey, evaluateAmountExpression } from '@/utils/expression'
 import { matchCategoryByText } from '@/utils/smartInput'
+import { parsePaymentNotification, saveAutoRule } from '@/services/autoCaptureService'
 import type { Category, Transaction, TransactionType } from '@/types/models'
 
 const transactionStore = useTransactionStore()
@@ -57,8 +58,46 @@ const showMore = ref(false)
 const noteFocused = ref(false)
 const manualCategoryPicked = ref(false)
 const addAccountOpen = ref(false)
+const flashText = ref('')
 const amountInputEl = ref<HTMLInputElement | null>(null)
 const historyTx = ref<Transaction[]>([])
+
+const flashParsed = computed(() => {
+  const txt = flashText.value.trim()
+  if (!txt) return null
+  return parsePaymentNotification(txt, settingsStore.categories, accountStore.items)
+})
+
+async function submitFlashEntry(): Promise<void> {
+  const parsed = flashParsed.value
+  if (!parsed || submitting.value) return
+  submitting.value = true
+  formError.value = null
+  try {
+    await transactionStore.create({
+      type: parsed.type,
+      amountCents: parsed.amountCents,
+      categoryId: parsed.type === 'transfer' ? null : parsed.categoryId,
+      accountId: parsed.accountId,
+      toAccountId: parsed.type === 'transfer' ? parsed.toAccountId : null,
+      date: parsed.date,
+      time: parsed.time,
+      note: parsed.note,
+      budgetImpact: parsed.type === 'expense',
+    })
+    await refreshAllStores()
+    flashText.value = ''
+    uiStore.closeQuickRecord()
+    const sign = parsed.type === 'income' ? '+' : parsed.type === 'transfer' ? '' : '-'
+    uiStore.showToast(
+      `已闪记 · ${parsed.note} ${sign}${formatCents(parsed.amountCents, { symbol: symbol.value })}（${parsed.categoryName ?? '转账'} · ${parsed.accountName}）`,
+    )
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    submitting.value = false
+  }
+}
 
 const editingTx = computed(() => uiStore.editingTransaction)
 const isEditing = computed(() => Boolean(editingTx.value))
@@ -156,6 +195,7 @@ function initFormFromStore(): void {
   formError.value = null
   noteFocused.value = false
   manualCategoryPicked.value = false
+  flashText.value = ''
   const edit = uiStore.editingTransaction
   const dup = uiStore.duplicateSource
   const fallbackAcc = accountStore.selectedAccountId || accountStore.defaultAccount?.id || 'account-default'
@@ -343,10 +383,33 @@ async function saveRecord(keepOpen: boolean): Promise<void> {
           }${formatCents(evaluated.cents, { symbol: symbol.value })}`
 
     if (editingTx.value) {
+      const prevCat = editingTx.value.categoryId
+      const prevAcc = editingTx.value.accountId
+      const learnKeyword = form.note.trim()
+      const canLearn =
+        form.type !== 'transfer' &&
+        learnKeyword.length >= 2 &&
+        Boolean(form.categoryId) &&
+        (prevCat !== form.categoryId || prevAcc !== form.accountId)
+
       await transactionStore.update(editingTx.value.id, payload)
       await refreshAllStores()
       uiStore.closeQuickRecord()
-      uiStore.showToast(`已更新 · ${summaryLabel}`)
+      uiStore.showToast(`已更新 · ${summaryLabel}`, {
+        duration: canLearn ? 5000 : 2800,
+        actionLabel: canLearn ? `记住「${learnKeyword.slice(0, 6)}」` : undefined,
+        onAction: canLearn
+          ? () => {
+              saveAutoRule({
+                keyword: learnKeyword,
+                type: form.type === 'income' ? 'income' : 'expense',
+                categoryId: form.categoryId,
+                accountId: form.accountId,
+              })
+              uiStore.showToast(`已记住规则：以后「${learnKeyword}」自动归入该分类与账户`)
+            }
+          : undefined,
+      })
     } else {
       await transactionStore.create(payload)
       await refreshAllStores()
@@ -437,6 +500,37 @@ async function confirmDelete(): Promise<void> {
 <template>
   <AppSheet :open="uiStore.quickRecordOpen" :title="sheetTitle" :width="460" @close="uiStore.closeQuickRecord()">
     <form class="qr" :class="stageClass" @submit.prevent="saveRecord(false)">
+      <!-- 一句话智能闪记（支持小米输入法语音转文字，回车 1 秒自动分类+匹配账户入账） -->
+      <div v-if="!isEditing" class="flash-bar">
+        <div class="flash-input-wrap">
+          <span class="flash-icon" aria-hidden="true">✨</span>
+          <input
+            v-model="flashText"
+            class="flash-input"
+            type="text"
+            placeholder="说/写一句直接记：如 瑞幸 19.9 支付宝"
+            aria-label="一句话智能记账"
+            @keydown.enter.prevent="submitFlashEntry"
+          />
+          <button
+            v-if="flashParsed"
+            type="button"
+            class="flash-go"
+            :disabled="submitting"
+            @click="submitFlashEntry"
+          >
+            闪记
+          </button>
+        </div>
+        <div v-if="flashParsed" class="flash-preview">
+          <span>{{ flashParsed.note }}</span>
+          <span class="muted">· {{ flashParsed.categoryName ?? '转账' }} · {{ flashParsed.accountName }}</span>
+          <strong class="money" :class="flashParsed.type === 'income' ? 'amount-income' : ''">
+            {{ flashParsed.type === 'income' ? '+' : '-' }}{{ formatCents(flashParsed.amountCents, { symbol }) }}
+          </strong>
+        </div>
+      </div>
+
       <!-- Wallet 标志性三态染色头部（支出珊瑚红 / 收入翡翠绿 / 转账海蓝） -->
       <div class="wallet-stage">
         <div class="stage-tabs" role="group" aria-label="记录类型">
@@ -693,6 +787,70 @@ async function confirmDelete(): Promise<void> {
 .qr.stage--transfer {
   --stage-color: var(--color-transfer);
   --stage-wash: var(--color-transfer-wash);
+}
+
+/* 一句话智能闪记 */
+.flash-bar {
+  display: grid;
+  gap: 6px;
+}
+
+.flash-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+}
+
+.flash-input-wrap:focus-within {
+  border-color: var(--color-primary);
+}
+
+.flash-icon {
+  font-size: 14px;
+  flex: none;
+}
+
+.flash-input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: var(--font-sm);
+  min-height: 32px;
+}
+
+.flash-input:focus {
+  outline: none;
+}
+
+.flash-go {
+  flex: none;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.flash-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-wash);
+  font-size: var(--font-xs);
+}
+
+.flash-preview strong {
+  margin-left: auto;
 }
 
 /* ----------------------------- Wallet 染色头部 ----------------------------- */
