@@ -7,6 +7,7 @@ import {
   drainNativeCapturedPayments,
   isAndroidListenerEnabled,
   isNativeAndroidApp,
+  silentAutoCaptureNativeClipboard,
   syncRecentBankSms,
 } from '@/services/androidBridge'
 
@@ -139,5 +140,60 @@ describe('Android 原生通知桥接层', () => {
     const second = await syncRecentBankSms(30)
     expect(second.imported).toBe(0)
     expect(second.skipped).toBe(2)
+  })
+
+  it('全软件（拼多多/抖音/滴滴/云闪付）付款与静默剪贴板均能自动归类入账', async () => {
+    const queue = [
+      {
+        id: 'u1',
+        pkg: 'com.xunmeng.pinduoduo',
+        title: '拼多多支付成功',
+        text: '拼多多：向拼多多付款39.90元',
+        timestamp: new Date('2026-12-13T14:00:00').getTime(),
+      },
+      {
+        id: 'u2',
+        pkg: 'com.sdu.didi.psnger',
+        title: '滴滴出行支付成功',
+        text: '微信零钱：向滴滴出行付款28.50元',
+        timestamp: new Date('2026-12-13T14:10:00').getTime(),
+      },
+      {
+        id: 'u3',
+        pkg: 'com.unionpay',
+        title: '云闪付支付成功',
+        text: '云闪付：向盒马鲜生付款65.00元',
+        timestamp: new Date('2026-12-13T14:20:00').getTime(),
+      },
+    ]
+
+    ;(globalThis as unknown as { window: Record<string, unknown> }).window = {
+      MoneyFlowNative: {
+        isNativeApp: () => true,
+        isNotificationAccessEnabled: () => true,
+        openNotificationAccessSettings: () => {},
+        drainPendingPayments: () => JSON.stringify(queue),
+        readClipboardText: () => '支付宝：向霸王茶姬付款18.00元，付款方式：花呗',
+        getPendingCount: () => queue.length,
+        getAppVersion: () => '3.1.0',
+      },
+    }
+
+    const res = await drainNativeCapturedPayments()
+    expect(res.saved).toHaveLength(3)
+    expect(res.saved[0].categoryName).toBe('购物')
+    expect(res.saved[1].categoryName).toBe('交通')
+    expect(res.saved[1].accountName).toBe('微信零钱')
+    expect(res.saved[2].categoryName).toBe('日用品')
+    expect(res.saved[2].accountName).toBe('银行卡')
+
+    const clip1 = await silentAutoCaptureNativeClipboard()
+    expect(clip1.saved).toHaveLength(1)
+    expect(clip1.saved[0].categoryName).toBe('餐饮')
+    expect(clip1.saved[0].accountName).toBe('支付宝')
+
+    // 同一段剪贴板不重复入账
+    const clip2 = await silentAutoCaptureNativeClipboard()
+    expect(clip2.saved).toHaveLength(0)
   })
 })

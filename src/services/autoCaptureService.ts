@@ -98,6 +98,7 @@ const BANK_ALIASES: Array<{ keywords: string[]; canonical: string }> = [
   { keywords: ['邮储银行', '邮政储蓄', '邮储'], canonical: '邮储' },
   { keywords: ['支付宝', '花呗', '余额宝', 'alipay'], canonical: '支付宝' },
   { keywords: ['微信支付', '微信零钱', '财付通', '微信', 'wechat'], canonical: '微信' },
+  { keywords: ['云闪付', '数字人民币', '小米钱包', 'QQ钱包', '抖音支付', '美团支付'], canonical: '银行卡' },
 ]
 
 const EXPENSE_HINTS = [

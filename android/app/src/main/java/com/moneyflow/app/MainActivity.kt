@@ -444,6 +444,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "2.5.0"
+        fun openAutoStartSettings() {
+            runOnUiThread {
+                val miuiIntents = listOf(
+                    Intent().setClassName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                    ),
+                    Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
+                )
+                for (intent in miuiIntents) {
+                    try {
+                        startActivity(intent)
+                        return@runOnUiThread
+                    } catch (_: Exception) {
+                        // try next
+                    }
+                }
+                openAppDetailsSettings()
+            }
+        }
+
+        @JavascriptInterface
+        fun requestPostNotifications() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    smsPermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersion(): String = "3.1.0"
     }
 }

@@ -33,6 +33,8 @@ export interface MoneyFlowNativeBridge {
   isAccessibilityEnabled?(): boolean
   openAccessibilitySettings?(): void
   openAppDetailsSettings?(): void
+  openAutoStartSettings?(): void
+  requestPostNotifications?(): void
   isIgnoringBatteryOptimizations?(): boolean
   requestIgnoreBatteryOptimizations?(): void
   isNotificationAccessEnabled(): boolean
@@ -167,10 +169,38 @@ export function openAndroidAppDetails(): void {
   }
 }
 
+export function openAndroidAutoStartSettings(): void {
+  try {
+    window.MoneyFlowNative?.openAutoStartSettings?.()
+  } catch {
+    // ignore
+  }
+}
+
+export function requestAndroidPostNotifications(): void {
+  try {
+    window.MoneyFlowNative?.requestPostNotifications?.()
+  } catch {
+    // ignore
+  }
+}
+
 function channelHintFromPackage(pkg: string): string {
   const lower = pkg.toLowerCase()
   if (lower.includes('alipay')) return '支付宝'
   if (lower.includes('tencent.mm')) return '微信支付'
+  if (lower.includes('mobileqq')) return 'QQ钱包'
+  if (lower.includes('unionpay')) return '云闪付'
+  if (lower.includes('dcep')) return '数字人民币'
+  if (lower.includes('mipay')) return '小米钱包'
+  if (lower.includes('pinduoduo')) return '拼多多'
+  if (lower.includes('aweme')) return '抖音'
+  if (lower.includes('meituan')) return '美团'
+  if (lower.includes('jingdong')) return '京东'
+  if (lower.includes('taobao')) return '淘宝'
+  if (lower === 'me.ele') return '饿了么'
+  if (lower.includes('didi')) return '滴滴出行'
+  if (lower.includes('xingin.xhs')) return '小红书'
   if (lower.includes('cmb')) return '招商银行'
   if (lower.includes('icbc')) return '工商银行'
   if (lower.includes('chinamworld.main')) return '建设银行'

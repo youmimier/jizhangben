@@ -1,5 +1,5 @@
 /* Money Flow Service Worker：应用外壳缓存 + 导航网络优先 + 兼容子路径部署（如 GitHub Pages） */
-const CACHE_NAME = 'money-flow-shell-v5'
+const CACHE_NAME = 'money-flow-shell-v6'
 const APP_SHELL = ['./', './index.html', './manifest.json']
 
 self.addEventListener('install', (event) => {

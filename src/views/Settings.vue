@@ -53,7 +53,7 @@ const accountSheetOpen = ref(false)
 const editingAccount = ref<AccountWithBalance | null>(null)
 const isNative = isNativeAndroidApp()
 const appVersion = computed(() =>
-  isNative ? window.MoneyFlowNative?.getAppVersion?.() || '3.0.0' : '3.0.0 Web',
+  isNative ? window.MoneyFlowNative?.getAppVersion?.() || '3.1.0' : '3.1.0 Web',
 )
 
 function openCreateAccount(): void {

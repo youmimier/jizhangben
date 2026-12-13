@@ -25,8 +25,11 @@ import {
   getNativeCaptureStatus,
   openAndroidAccessibilitySettings,
   openAndroidAppDetails,
+  openAndroidAutoStartSettings,
+  openAndroidListenerSettings,
   readClipboardSmart,
   requestAndroidBatteryExemption,
+  requestAndroidPostNotifications,
   requestAndroidSmsPermission,
   syncRecentBankSms,
   type NativeCaptureStatus,
@@ -870,16 +873,17 @@ async function runSmsBackfill(): Promise<void> {
 
 const nativeAllReady = computed(
   () =>
-    nativeStatus.value.smsGranted &&
     nativeStatus.value.accessibilityOn &&
+    nativeStatus.value.notificationOn &&
+    nativeStatus.value.smsGranted &&
     nativeStatus.value.batteryExempt,
 )
 
 const nativeActiveLabels = computed(() => {
   const list: string[] = []
-  if (nativeStatus.value.accessibilityOn) list.push('支付页识屏')
+  if (nativeStatus.value.accessibilityOn) list.push('全软件识屏')
+  if (nativeStatus.value.notificationOn) list.push('全软件通知')
   if (nativeStatus.value.smsGranted) list.push('银行短信')
-  if (nativeStatus.value.notificationOn) list.push('通知栏')
   return list.join(' · ')
 })
 
@@ -965,36 +969,50 @@ onBeforeUnmount(() => {
     <p v-if="backupMessage" class="backup-done">{{ backupMessage }}</p>
     <p v-if="loadError" class="slim-notice text-danger">{{ loadError }}</p>
 
-    <!-- 原生 Android APK 内专属：极简 1 行自动记账守护胶囊（不占首屏） -->
+    <!-- 原生 Android APK 内专属：全软件付款自动记账三保险状态胶囊 -->
     <div v-if="nativeStatus.isNative && !nativeAllReady && !nativeSetupDismissed" class="native-compact">
       <div class="native-compact__bar">
         <div class="native-compact__text">
           <span class="live-dot live-dot--warn" />
-          <span>付款自动记账未完全开启</span>
+          <span>
+            {{
+              !nativeStatus.accessibilityOn
+                ? '开启「全软件付款自动记账」'
+                : '可补充开启短信/通知，防漏记'
+            }}
+          </span>
         </div>
         <div class="row" style="gap: 6px">
           <button
-            v-if="!nativeStatus.smsGranted"
+            v-if="!nativeStatus.accessibilityOn"
+            type="button"
+            class="btn btn--primary btn--sm"
+            @click="requestAndroidPostNotifications(); openAndroidAccessibilitySettings()"
+          >
+            去开启
+          </button>
+          <button
+            v-else-if="!nativeStatus.notificationOn"
+            type="button"
+            class="btn btn--primary btn--sm"
+            @click="openAndroidListenerSettings"
+          >
+            开通知监听
+          </button>
+          <button
+            v-else-if="!nativeStatus.smsGranted"
             type="button"
             class="btn btn--primary btn--sm"
             @click="requestAndroidSmsPermission"
           >
-            1步开启
-          </button>
-          <button
-            v-else-if="!nativeStatus.accessibilityOn"
-            type="button"
-            class="btn btn--primary btn--sm"
-            @click="openAndroidAccessibilitySettings"
-          >
-            开启识屏
+            开短信同步
           </button>
           <button
             type="button"
             class="link-btn"
             @click="nativeSetupExpanded = !nativeSetupExpanded"
           >
-            {{ nativeSetupExpanded ? '收起' : '更多' }}
+            {{ nativeSetupExpanded ? '收起' : '全部开关' }}
           </button>
           <button type="button" class="dismiss-btn" aria-label="稍后提醒" @click="nativeSetupDismissed = true">×</button>
         </div>
@@ -1003,8 +1021,35 @@ onBeforeUnmount(() => {
       <div v-if="nativeSetupExpanded" class="native-compact__body">
         <div class="native-row">
           <div class="native-row__main">
-            <strong>银行卡短信自动记账</strong>
-            <span>点允许即自动同步银行卡支出与入账</span>
+            <strong>1. 全软件付款页实时识屏（最核心）</strong>
+            <span>微信/支付宝/拼多多/抖音/美团/滴滴/银行等任意软件付款成功秒记</span>
+          </div>
+          <span v-if="nativeStatus.accessibilityOn" class="native-ok">已开启</span>
+          <button
+            v-else
+            type="button"
+            class="btn btn--primary btn--sm"
+            @click="requestAndroidPostNotifications(); openAndroidAccessibilitySettings()"
+          >
+            开启识屏
+          </button>
+        </div>
+
+        <div class="native-row">
+          <div class="native-row__main">
+            <strong>2. 全软件支付通知栏监听（免密/自动扣费兜底）</strong>
+            <span>后台免密支付、自动续费、App 扣款通知也能秒抓</span>
+          </div>
+          <span v-if="nativeStatus.notificationOn" class="native-ok">已开启</span>
+          <button v-else type="button" class="btn btn--soft btn--sm" @click="openAndroidListenerSettings">
+            开启通知
+          </button>
+        </div>
+
+        <div class="native-row">
+          <div class="native-row__main">
+            <strong>3. 银行卡短信直读（锁屏刷卡兜底）</strong>
+            <span>点允许即自动同步银行卡支出、退款与工资入账</span>
           </div>
           <button
             v-if="nativeStatus.smsGranted"
@@ -1015,46 +1060,45 @@ onBeforeUnmount(() => {
           >
             {{ syncingSms ? '补录中…' : '补录30天' }}
           </button>
-          <button v-else type="button" class="btn btn--primary btn--sm" @click="requestAndroidSmsPermission">
+          <button v-else type="button" class="btn btn--soft btn--sm" @click="requestAndroidSmsPermission">
             允许短信
           </button>
         </div>
 
         <div class="native-row">
           <div class="native-row__main">
-            <strong>微信 / 支付宝支付页自动识屏</strong>
-            <span>付完款弹出支付成功瞬间自动入账分类</span>
+            <strong>4. 小米后台保活（自启动 + 忽略电池优化）</strong>
+            <span>防止澎湃 OS / MIUI 杀后台导致停止监听</span>
           </div>
-          <span v-if="nativeStatus.accessibilityOn" class="native-ok">已开启</span>
-          <button v-else type="button" class="btn btn--soft btn--sm" @click="openAndroidAccessibilitySettings">
-            开启识屏
-          </button>
-        </div>
-
-        <div v-if="!nativeStatus.batteryExempt" class="native-row">
-          <div class="native-row__main">
-            <strong>防小米后台清理</strong>
-            <span>保持自动监听长期在线</span>
+          <div class="row" style="gap: 6px">
+            <button type="button" class="btn btn--soft btn--sm" @click="openAndroidAutoStartSettings">
+              自启动
+            </button>
+            <button
+              v-if="!nativeStatus.batteryExempt"
+              type="button"
+              class="btn btn--soft btn--sm"
+              @click="requestAndroidBatteryExemption"
+            >
+              无限制
+            </button>
           </div>
-          <button type="button" class="btn btn--soft btn--sm" @click="requestAndroidBatteryExemption">
-            开启保活
-          </button>
         </div>
 
         <button
-          v-if="!nativeStatus.accessibilityOn"
+          v-if="!nativeStatus.accessibilityOn || !nativeStatus.notificationOn"
           type="button"
           class="native-unlock-link"
           @click="openAndroidAppDetails"
         >
-          小米手机开关灰掉？点此进应用信息 → 右上角 ⋮ 允许受限制设置 ›
+          小米手机提示「受限制的设置」灰掉点不了？点此进应用信息 → 右上角 ⋮ 允许受限制的设置 ›
         </button>
       </div>
     </div>
     <div v-else-if="nativeStatus.isNative && nativeAllReady" class="native-banner native-banner--live">
       <div class="row" style="min-width: 0">
         <span class="live-dot" />
-        <span>自动记账守护中（{{ nativeActiveLabels }}）</span>
+        <span>全软件自动记账守护中（{{ nativeActiveLabels }}）</span>
       </div>
       <button type="button" class="link-btn" :disabled="syncingSms" @click="runSmsBackfill">
         {{ syncingSms ? '同步中…' : '同步短信' }}

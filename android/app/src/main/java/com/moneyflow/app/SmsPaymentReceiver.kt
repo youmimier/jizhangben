@@ -33,7 +33,8 @@ class SmsPaymentReceiver : BroadcastReceiver() {
 
         if (IGNORE_KEYWORDS.any { body.contains(it) }) return
         if (!PAYMENT_KEYWORDS.any { body.contains(it) }) return
-        if (!AMOUNT_PATTERN.containsMatchIn(body)) return
+        val amountMatch = AMOUNT_PATTERN.find(body) ?: return
+        val amountNum = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?""").find(amountMatch.value)?.value?.replace(",", "")
 
         val sender = messages.firstOrNull()?.originatingAddress.orEmpty()
         val added = PaymentQueue.enqueue(
@@ -42,6 +43,7 @@ class SmsPaymentReceiver : BroadcastReceiver() {
             title = if (sender.isNotBlank()) "银行短信($sender)" else "银行短信",
             text = body,
             timestamp = System.currentTimeMillis(),
+            amountHint = amountNum,
         )
 
         if (added) {
