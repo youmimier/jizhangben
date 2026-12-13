@@ -16,7 +16,10 @@ class SmsPaymentReceiver : BroadcastReceiver() {
             "消费", "支出", "支付", "付款", "扣款", "扣费", "刷卡",
             "收入", "入账", "到账", "收款", "工资", "退款", "转出", "转入",
         )
-        private val IGNORE_KEYWORDS = listOf("验证码", "校验码", "动态密码", "确认码", "取件码", "登录密码")
+        private val IGNORE_KEYWORDS = listOf(
+            "验证码", "校验码", "动态密码", "确认码", "取件码", "登录密码", "退订", "回T",
+            "消费金", "代金券", "立减金", "优惠券", "待领取", "立即领取", "点击领取", "最高可借", "分期享", "邀请您", "最低还款",
+        )
         private val AMOUNT_PATTERN = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:元|RMB|CNY)|[¥￥]\s*\d+(?:\.\d{1,2})?""", RegexOption.IGNORE_CASE)
     }
 

@@ -52,6 +52,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         private val IGNORE_KEYWORDS = listOf(
             "验证码", "校验码", "动态密码", "登录密码", "确认码", "取件码",
             "正在运行", "语音通话", "视频通话", "撤回了一条消息",
+            "消费金", "代金券", "立减金", "优惠券", "待领取", "立即领取", "最高可借",
         )
 
         private val AMOUNT_PATTERN = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:元|块|RMB|CNY)|[¥￥]\s*\d+(?:\.\d{1,2})?""", RegexOption.IGNORE_CASE)
@@ -92,12 +93,19 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         val hasAmount = AMOUNT_PATTERN.containsMatchIn(combined)
         if (!hasPaymentKw || !hasAmount) return
 
-        PaymentQueue.enqueue(
+        val added = PaymentQueue.enqueue(
             context = this,
             pkg = pkg,
             title = title,
             text = text,
             timestamp = sbn.postTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
         )
+        if (added) {
+            CaptureNotifier.showCaptured(
+                context = this,
+                title = "✓ 已自动记账",
+                subtitle = (text.ifBlank { title }).take(42),
+            )
+        }
     }
 }

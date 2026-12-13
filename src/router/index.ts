@@ -37,7 +37,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/Settings.vue'),
     meta: { title: '设置' },
   },
-  { path: '/:pathMatch(.*)*', redirect: '/' },
+  { path: '/:pathMatch(.*)*', redirect: (to) => ({ path: '/', query: to.query }) },
 ]
 
 export const router = createRouter({

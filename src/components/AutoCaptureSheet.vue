@@ -22,6 +22,7 @@ import {
   type AutoCategoryRule,
   type ParsedPaymentNotification,
 } from '@/services/autoCaptureService'
+import { readClipboardSmart } from '@/services/androidBridge'
 import { formatCents } from '@/utils/money'
 import type { Category } from '@/types/models'
 
@@ -114,25 +115,17 @@ watch(
 watch(rawInput, reparse)
 
 async function pasteFromClipboard(): Promise<void> {
-  try {
-    if (!navigator.clipboard?.readText) {
-      uiStore.showToast('请在下方输入框长按粘贴即可', { tone: 'info' })
-      return
-    }
-    const text = (await navigator.clipboard.readText()).trim()
-    if (!text) {
-      uiStore.showToast('剪贴板是空的，先去复制一条银行短信或支付记录吧', { tone: 'info' })
-      return
-    }
-    rawInput.value = text
-    const hits = parseBatchNotifications(text, settingsStore.categories, accountStore.items)
-    if (hits.length === 0) {
-      uiStore.showToast('已粘贴，但没识别出金额，可手动微调', { tone: 'warning' })
-    } else {
-      uiStore.showToast(`已识别 ${hits.length} 笔，核对无误点下方入账`)
-    }
-  } catch {
-    uiStore.showToast('浏览器未允许读取剪贴板，直接在下方长按粘贴即可', { tone: 'info' })
+  const text = await readClipboardSmart()
+  if (!text) {
+    uiStore.showToast('剪贴板为空或未授权，可在下方输入框长按粘贴', { tone: 'info' })
+    return
+  }
+  rawInput.value = text
+  const hits = parseBatchNotifications(text, settingsStore.categories, accountStore.items)
+  if (hits.length === 0) {
+    uiStore.showToast('已粘贴，但没识别出金额，可手动微调', { tone: 'warning' })
+  } else {
+    uiStore.showToast(`已识别 ${hits.length} 笔，核对无误点下方入账`)
   }
 }
 

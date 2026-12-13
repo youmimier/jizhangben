@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import BudgetProgress from '@/components/BudgetProgress.vue'
 import CategoryIcon from '@/components/CategoryIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -181,6 +181,13 @@ async function load(): Promise<void> {
   await savingsStore.load(savingsStore.month || currentMonthKey())
   await loadLastMonthDraft()
 }
+
+watch(
+  () => uiStore.dataVersion,
+  () => {
+    void load()
+  },
+)
 
 onMounted(load)
 </script>

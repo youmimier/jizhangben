@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
 import BudgetProgress from '@/components/BudgetProgress.vue'
@@ -242,6 +242,13 @@ async function resetMonth(): Promise<void> {
   const [logList] = await Promise.all([listBudgetChangeLogs(budgetStore.month), loadWeekDetails()])
   logs.value = logList
 }
+
+watch(
+  () => uiStore.dataVersion,
+  () => {
+    void reload()
+  },
+)
 
 onMounted(async () => {
   if (settingsStore.categories.length === 0) await settingsStore.reload()

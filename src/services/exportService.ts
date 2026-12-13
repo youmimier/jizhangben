@@ -10,6 +10,7 @@
 
 import { db } from '@/db/db'
 import { ensureSeeded } from '@/db/seed'
+import { saveNativeDownload } from '@/services/androidBridge'
 import { formatCents } from '@/utils/money'
 import type { BackupSnapshot, MonthKey, SnapshotReason } from '@/types/models'
 
@@ -195,6 +196,10 @@ export async function exportTransactionsCSV(month?: MonthKey): Promise<string> {
 }
 
 export function downloadText(content: string, filename: string, mime: string): void {
+  // Android 原生 WebView 忽略 blob: 下载，直接走 MediaStore 保存到 Download/MoneyFlow
+  if (saveNativeDownload(filename, content, mime)) {
+    return
+  }
   const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   try {

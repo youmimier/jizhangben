@@ -3,6 +3,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { computed } from 'vue'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { hapticTap } from '@/utils/haptic'
 
 interface NavItem {
   name: string
@@ -51,6 +52,21 @@ const uiStore = useUiStore()
 const settingsStore = useSettingsStore()
 
 const activeName = computed(() => (route.meta.nav as string | undefined) ?? (route.name === 'settings' ? 'settings' : ''))
+
+function onMobileTabClick(item: NavItem, event: MouseEvent): void {
+  if (activeName.value !== item.name) {
+    hapticTap(8)
+    return
+  }
+  // 再次轻点当前页签：首页回顶、记账页秒开记一笔
+  if (item.name === 'transactions') {
+    event.preventDefault()
+    hapticTap(10)
+    uiStore.openQuickRecord({ type: 'expense' })
+  } else if (item.name === 'dashboard') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
 
 async function cycleTheme(): Promise<void> {
   const next = settingsStore.settings.theme === 'dark' ? 'light' : 'dark'
@@ -113,6 +129,7 @@ async function cycleTheme(): Promise<void> {
           class="nav-item"
           :class="{ 'is-active': activeName === item.name }"
           :aria-current="activeName === item.name ? 'page' : undefined"
+          @click="onMobileTabClick(item, $event)"
         >
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path v-for="(d, i) in item.paths" :key="i" :d="d" />

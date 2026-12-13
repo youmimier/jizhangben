@@ -2,13 +2,17 @@ package com.moneyflow.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.provider.Telephony
 import android.text.TextUtils
@@ -28,6 +32,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewAssetLoader
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -150,11 +155,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildStartUrl(intent: Intent?): String {
         return when (intent?.getStringExtra("route_action")) {
-            "expense" -> "https://appassets.androidplatform.net/index.html?shortcut=expense"
-            "income" -> "https://appassets.androidplatform.net/index.html?shortcut=income"
-            "transfer" -> "https://appassets.androidplatform.net/index.html?shortcut=transfer"
-            "capture" -> "https://appassets.androidplatform.net/index.html?shortcut=capture"
-            else -> "https://appassets.androidplatform.net/index.html"
+            "expense" -> "https://appassets.androidplatform.net/?shortcut=expense"
+            "income" -> "https://appassets.androidplatform.net/?shortcut=income"
+            "transfer" -> "https://appassets.androidplatform.net/?shortcut=transfer"
+            "capture" -> "https://appassets.androidplatform.net/?shortcut=capture"
+            else -> "https://appassets.androidplatform.net/"
         }
     }
 
@@ -324,7 +329,10 @@ class MainActivity : AppCompatActivity() {
             val cutoffMs = System.currentTimeMillis() - safeDays * 86_400_000L
             val results = org.json.JSONArray()
             val paymentKw = listOf("消费", "支出", "支付", "付款", "扣款", "扣费", "刷卡", "收入", "入账", "到账", "工资", "退款", "转出", "转入")
-            val ignoreKw = listOf("验证码", "校验码", "动态密码", "确认码", "取件码", "登录密码", "退订", "回T")
+            val ignoreKw = listOf(
+                "验证码", "校验码", "动态密码", "确认码", "取件码", "登录密码", "退订", "回T",
+                "消费金", "代金券", "立减金", "优惠券", "待领取", "立即领取", "点击领取", "最高可借", "分期享", "邀请您", "最低还款",
+            )
             val amountRe = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:元|RMB|CNY)|[¥￥]\s*\d+(?:\.\d{1,2})?""", RegexOption.IGNORE_CASE)
 
             try {
@@ -375,6 +383,44 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun readClipboardText(): String {
+            return try {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+                val item = cm.primaryClip?.getItemAt(0) ?: return ""
+                item.coerceToText(this@MainActivity)?.toString()?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        /** 原生导出 JSON/CSV 备份到手机 Download/MoneyFlow 目录（修复 Android WebView 忽略 blob 下载的问题） */
+        @JavascriptInterface
+        fun saveFileToDownloads(filename: String, content: String, mimeType: String): Boolean {
+            return try {
+                val safeName = filename.replace(Regex("""[^a-zA-Z0-9._\-\u4e00-\u9fa5]"""), "_")
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MoneyFlow")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+                    true
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MoneyFlow")
+                    dir.mkdirs()
+                    File(dir, safeName).writeBytes(bytes)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
         fun setSystemBarsTheme(isDark: Boolean) {
             runOnUiThread {
                 applySystemBars(isDark)
@@ -382,6 +428,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "2.2.0"
+        fun getAppVersion(): String = "2.3.0"
     }
 }

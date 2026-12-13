@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import MoneyCard from '@/components/MoneyCard.vue'
 import BudgetProgress from '@/components/BudgetProgress.vue'
 import CategoryIcon from '@/components/CategoryIcon.vue'
@@ -25,6 +25,7 @@ import {
   getNativeCaptureStatus,
   openAndroidAccessibilitySettings,
   openAndroidAppDetails,
+  readClipboardSmart,
   requestAndroidBatteryExemption,
   requestAndroidSmsPermission,
   syncRecentBankSms,
@@ -42,6 +43,7 @@ import { currentMonthKey, daysInMonth, formatFriendlyDate, todayKey } from '@/ut
 import { formatCents, percent } from '@/utils/money'
 import type { Category, PlannedTransaction, Transaction } from '@/types/models'
 
+const router = useRouter()
 const budgetStore = useBudgetStore()
 const transactionStore = useTransactionStore()
 const settingsStore = useSettingsStore()
@@ -410,53 +412,52 @@ async function applyQuickAccountKit(): Promise<void> {
 /** 一键读取剪贴板里的银行短信/支付宝/微信付款文本并自动分类入账；未命中则直接打开自动识账面板 */
 async function oneTapClipboardCapture(): Promise<void> {
   try {
-    if (navigator.clipboard?.readText) {
-      const clipText = (await navigator.clipboard.readText()).trim()
-      if (clipText) {
-        const parsedList = parseBatchNotifications(clipText, settingsStore.categories, accountStore.items)
-        if (parsedList.length > 0) {
-          let saved = 0
-          let lastTxId: string | undefined
-          for (const item of parsedList) {
-            const res = await commitCapturedPayment(item)
-            if (res.status === 'saved') {
-              saved += 1
-              lastTxId = res.transaction?.id
-            }
+    const clipText = await readClipboardSmart()
+    if (clipText) {
+      const parsedList = parseBatchNotifications(clipText, settingsStore.categories, accountStore.items)
+      if (parsedList.length > 0) {
+        let saved = 0
+        let lastTxId: string | undefined
+        for (const item of parsedList) {
+          const res = await commitCapturedPayment(item)
+          if (res.status === 'saved') {
+            saved += 1
+            lastTxId = res.transaction?.id
           }
-          if (saved > 0) {
-            await Promise.all([
-              transactionStore.refresh(),
-              budgetStore.refresh(),
-              planningStore.reload(),
-              accountStore.load(),
-            ])
-            uiStore.bumpDataVersion()
-            const first = parsedList[0]
-            const msg =
-              saved === 1
-                ? `剪贴板自动入账 · ${first.note} ${first.type === 'income' ? '+' : '-'}${fmt(first.amountCents)}（${first.categoryName ?? '已分类'} · ${first.accountName}）`
-                : `已从剪贴板自动入账 ${saved} 笔`
-            uiStore.showToast(msg, {
-              duration: 5000,
-              actionLabel: saved === 1 && lastTxId ? '撤销' : undefined,
-              onAction:
-                saved === 1 && lastTxId
-                  ? async () => {
-                      await transactionStore.remove(lastTxId!)
-                      await Promise.all([
-                        transactionStore.refresh(),
-                        budgetStore.refresh(),
-                        planningStore.reload(),
-                        accountStore.load(),
-                      ])
-                      uiStore.bumpDataVersion()
-                      uiStore.showToast('已撤销', { tone: 'info' })
-                    }
-                  : undefined,
-            })
-            return
-          }
+        }
+        if (saved > 0) {
+          await Promise.all([
+            transactionStore.refresh(),
+            budgetStore.refresh(),
+            planningStore.reload(),
+            accountStore.load(),
+          ])
+          uiStore.bumpDataVersion()
+          hapticSuccess()
+          const first = parsedList[0]
+          const msg =
+            saved === 1
+              ? `剪贴板自动入账 · ${first.note} ${first.type === 'income' ? '+' : '-'}${fmt(first.amountCents)}（${first.categoryName ?? '已分类'} · ${first.accountName}）`
+              : `已从剪贴板自动入账 ${saved} 笔`
+          uiStore.showToast(msg, {
+            duration: 5000,
+            actionLabel: saved === 1 && lastTxId ? '撤销' : undefined,
+            onAction:
+              saved === 1 && lastTxId
+                ? async () => {
+                    await transactionStore.remove(lastTxId!)
+                    await Promise.all([
+                      transactionStore.refresh(),
+                      budgetStore.refresh(),
+                      planningStore.reload(),
+                      accountStore.load(),
+                    ])
+                    uiStore.bumpDataVersion()
+                    uiStore.showToast('已撤销', { tone: 'info' })
+                  }
+                : undefined,
+          })
+          return
         }
       }
     }
@@ -464,6 +465,15 @@ async function oneTapClipboardCapture(): Promise<void> {
     // 浏览器未授权剪贴板时，平滑退回到粘贴面板
   }
   uiStore.openAutoCapture('parse')
+}
+
+function openCategoryBills(categoryId: string): void {
+  if (!categoryId || categoryId === '__other__') {
+    void router.push('/statistics')
+    return
+  }
+  hapticTap(8)
+  void router.push({ path: '/transactions', query: { category: categoryId } })
 }
 
 /** 智能周期总结（今日 / 本周 / 本月）与财务健康诊断 */
@@ -1158,11 +1168,13 @@ onBeforeUnmount(() => {
           </div>
 
           <ul class="structure-legend">
-            <li v-for="slice in spendingStructure.slices" :key="slice.categoryId" class="legend-row">
-              <span class="legend-dot" :style="{ background: slice.color }" />
-              <span class="legend-name">{{ slice.name }}</span>
-              <span class="legend-pct muted">{{ slice.share }}%</span>
-              <strong class="legend-amt money">{{ fmt(slice.totalCents) }}</strong>
+            <li v-for="slice in spendingStructure.slices" :key="slice.categoryId">
+              <button type="button" class="legend-row legend-row--btn" @click="openCategoryBills(slice.categoryId)">
+                <span class="legend-dot" :style="{ background: slice.color }" />
+                <span class="legend-name">{{ slice.name }}</span>
+                <span class="legend-pct muted">{{ slice.share }}%</span>
+                <strong class="legend-amt money">{{ fmt(slice.totalCents) }}</strong>
+              </button>
             </li>
           </ul>
         </div>
@@ -2002,6 +2014,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: var(--font-xs);
+}
+
+.legend-row--btn {
+  width: 100%;
+  text-align: left;
+  padding: 3px 4px;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+
+.legend-row--btn:hover {
+  background: var(--color-primary-wash);
 }
 
 .legend-dot {

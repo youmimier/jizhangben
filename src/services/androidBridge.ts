@@ -37,6 +37,8 @@ export interface MoneyFlowNativeBridge {
   openNotificationAccessSettings(): void
   drainPendingPayments(): string
   scanRecentBankSms?(days: number): string
+  readClipboardText?(): string
+  saveFileToDownloads?(filename: string, content: string, mimeType: string): boolean
   setSystemBarsTheme?(isDark: boolean): void
   getPendingCount(): number
   getAppVersion(): string
@@ -109,6 +111,33 @@ export function syncAndroidSystemBars(isDark: boolean): void {
     window.MoneyFlowNative?.setSystemBarsTheme?.(isDark)
   } catch {
     // ignore
+  }
+}
+
+/** 跨端读取剪贴板文本：Android APK 内走原生 ClipboardManager（零权限弹窗），浏览器走标准 Clipboard API */
+export async function readClipboardSmart(): Promise<string> {
+  try {
+    const native = window.MoneyFlowNative?.readClipboardText?.()
+    if (typeof native === 'string' && native.trim()) return native.trim()
+  } catch {
+    // fallback to web API
+  }
+  try {
+    if (navigator.clipboard?.readText) {
+      return (await navigator.clipboard.readText()).trim()
+    }
+  } catch {
+    // ignore
+  }
+  return ''
+}
+
+/** 在 Android APK 内将备份文件直接保存到手机 Download/MoneyFlow 目录 */
+export function saveNativeDownload(filename: string, content: string, mimeType: string): boolean {
+  try {
+    return Boolean(window.MoneyFlowNative?.saveFileToDownloads?.(filename, content, mimeType))
+  } catch {
+    return false
   }
 }
 
