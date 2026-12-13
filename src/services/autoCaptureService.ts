@@ -11,7 +11,7 @@
 
 import { db } from '@/db/db'
 import { newId } from '@/db/ids'
-import { listAccountsWithBalances, type AccountWithBalance } from '@/services/accountService'
+import { createAccount, listAccountsWithBalances, type AccountWithBalance } from '@/services/accountService'
 import { createTransaction } from '@/services/transactionService'
 import { todayKey } from '@/utils/date'
 import { matchCategoryByText } from '@/utils/smartInput'
@@ -685,3 +685,26 @@ export const SAMPLE_NOTIFICATIONS: Array<{ label: string; text: string }> = [
     text: '【工商银行】您尾号8888储蓄卡收入(工资)8,500.00元',
   },
 ]
+
+/** 一键配齐常用多账户（支付宝 / 微信零钱 / 银行卡），幂等跳过已存在的账户 */
+export async function setupQuickAccountKit(): Promise<number> {
+  const existing = await listAccountsWithBalances()
+  const existingNames = new Set(existing.map((a) => a.name.trim().toLowerCase()))
+  const presets: Array<{ name: string; type: 'bank' | 'ewallet'; color: string }> = [
+    { name: '支付宝', type: 'ewallet', color: '#00A3C4' },
+    { name: '微信零钱', type: 'ewallet', color: '#00A86B' },
+    { name: '银行卡', type: 'bank', color: '#2F80ED' },
+  ]
+  let created = 0
+  for (const item of presets) {
+    if (existingNames.has(item.name.toLowerCase())) continue
+    await createAccount({
+      name: item.name,
+      type: item.type,
+      color: item.color,
+      initialBalanceCents: 0,
+    })
+    created += 1
+  }
+  return created
+}

@@ -34,7 +34,8 @@ function readQueryStr(val: unknown): string | undefined {
 async function handleUrlAutoCapture(): Promise<void> {
   if (handlingCapture) return
   const flag = readQueryStr(route.query.capture)
-  if (flag !== '1' && flag !== 'true') return
+  const sharedText = readQueryStr(route.query.text)
+  if (flag !== '1' && flag !== 'true' && !sharedText) return
 
   handlingCapture = true
   const rawQuery = {
@@ -129,7 +130,7 @@ async function handleUrlAutoCapture(): Promise<void> {
 }
 
 watch(
-  () => route.query.capture,
+  () => [route.query.capture, route.query.text],
   () => {
     void handleUrlAutoCapture()
   },

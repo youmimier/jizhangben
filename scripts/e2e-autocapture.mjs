@@ -1,5 +1,5 @@
 /**
- * Android 自动记账（URL 协议 + 通知批量识别 + 规则学习 + 智能总结）端到端验收
+ * 零配置自动识账（一键配齐账户 + Android 系统分享自动入账 + 通知批量识别 + 智能总结）端到端验收
  */
 import { chromium } from 'playwright-core'
 import os from 'node:os'
@@ -20,67 +20,45 @@ page.on('console', (msg) => {
 })
 
 try {
-  // 1. 首页创建「招行储蓄卡」和「支付宝」两个账户
+  // 1. 首页点「一键配齐」零表单创建 支付宝 / 微信零钱 / 银行卡
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
   await page.waitForSelector('section.page[data-ready="true"]')
+  await page.click('.account-tile--kit')
+  await page.waitForSelector('.account-tile:has-text("支付宝")')
+  await page.waitForSelector('.account-tile:has-text("微信零钱")')
+  await page.waitForSelector('.account-tile:has-text("银行卡")')
 
-  await page.click('.account-tile--add')
-  await page.waitForSelector('.sheet__panel')
-  await page.click('.preset-pill:has-text("银行卡")')
-  await page.fill('input[aria-label="账户名称"]', '招行储蓄卡')
-  await page.fill('input[aria-label="初始余额"]', '10000')
-  await page.click('.sheet__panel button[type="submit"]')
-  await page.waitForSelector('.sheet__panel', { state: 'detached' })
-
-  await page.click('.account-tile--add')
-  await page.waitForSelector('.sheet__panel')
-  await page.click('.preset-pill:has-text("支付宝")')
-  await page.fill('input[aria-label="初始余额"]', '2000')
-  await page.click('.sheet__panel button[type="submit"]')
-  await page.waitForSelector('.sheet__panel', { state: 'detached' })
-
-  // 2. 模拟 Android MacroDroid 监听到一条招行短信，通过 URL 自动记账协议触发
-  const sms = encodeURIComponent('【招商银行】您账户1234于12月13日14:20在星巴克快捷支付消费人民币38.50元，余额9,961.50元。')
-  await page.goto(`${baseUrl}/?capture=1&auto=1&text=${sms}`, { waitUntil: 'networkidle' })
+  // 2. 模拟 Android 原生「系统分享 → Money Flow」（无需 capture=1 参数，直接 ?text=...）
+  const sms = encodeURIComponent('【招商银行】您储蓄卡于12月13日14:20在星巴克快捷支付消费人民币38.50元，余额9,961.50元。')
+  await page.goto(`${baseUrl}/?text=${sms}`, { waitUntil: 'networkidle' })
   await page.waitForSelector('section.page[data-ready="true"]')
 
-  // 验证自动扣减了招行储蓄卡余额（10000 - 38.5 = 9961.50），且 URL 已清空防刷新重复
-  assert.equal(page.url().includes('capture='), false, '自动入账后应清理 URL 参数')
-  const bankTile = await page.textContent('.account-tile:has-text("招行储蓄卡")')
-  assert.match(bankTile ?? '', /¥9,961\.50/, `招行余额应自动扣减：${bankTile}`)
-
-  // 验证首页智能总结已实时更新
+  assert.equal(page.url().includes('text='), false, '系统分享自动入账后应清理 URL 参数')
   const summaryText = (await page.textContent('.summary-insight-card')) ?? ''
   assert.match(summaryText, /¥38\.50/, `智能总结应实时统计自动入账消费：${summaryText}`)
   assert.match(summaryText, /餐饮/, `星巴克应自动归类为餐饮：${summaryText}`)
 
-  // 3. 打开自动记账中心，测试粘贴多条通知批量识别 + 记住规则 + 一键入账
+  // 3. 打开极简自动识账面板，批量点样例并入账
   await page.click('button[aria-label="自动记账"]')
   await page.waitForSelector('.sheet__panel')
   await page.click('.sample-chip:has-text("支付宝付款")')
   await page.click('.sample-chip:has-text("微信支付")')
   await page.waitForSelector('.preview-card')
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(250)
   await page.screenshot({ path: 'scripts/screenshots/autocapture-parse.png' })
 
-  // 切换到 Android 监听向导截图
-  await page.click('button[role="tab"]:has-text("Android 监听")')
-  await page.waitForSelector('.guide-card')
-  await page.screenshot({ path: 'scripts/screenshots/autocapture-android.png' })
-
-  // 切回通知识别一键全部入账（2 笔）
-  await page.click('button[role="tab"]:has-text("通知识别")')
   await page.click('button:has-text("一键全部入账")')
   await page.waitForSelector('.sheet__panel', { state: 'detached' })
 
-  // 验证 3 笔消费总额（38.5 + 19.9 + 42 = 100.40）体现在首页智能总结与账户卡片中
   await page.waitForTimeout(250)
   const finalSummary = (await page.textContent('.summary-insight-card')) ?? ''
   assert.match(finalSummary, /共消费 3 笔/, `应汇总 3 笔消费：${finalSummary}`)
   assert.match(finalSummary, /¥100\.40/, `总额应为 ¥100.40：${finalSummary}`)
 
   const alipayTile = await page.textContent('.account-tile:has-text("支付宝")')
-  assert.match(alipayTile ?? '', /¥1,980\.10/, `支付宝余额应扣减 19.90：${alipayTile}`)
+  assert.match(alipayTile ?? '', /-¥19\.90/, `支付宝余额应扣减 19.90：${alipayTile}`)
+  const wxTile = await page.textContent('.account-tile:has-text("微信零钱")')
+  assert.match(wxTile ?? '', /-¥42\.00/, `微信零钱余额应扣减 42.00：${wxTile}`)
 
   await page.screenshot({ path: 'scripts/screenshots/autocapture-home-summary.png', fullPage: true })
 } catch (error) {

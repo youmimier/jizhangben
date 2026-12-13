@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppSheet from '@/components/AppSheet.vue'
+import CsvImportSheet from '@/components/CsvImportSheet.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { useTransactionStore } from '@/stores/transactionStore'
@@ -32,12 +33,14 @@ const budgetStore = useBudgetStore()
 const planningStore = usePlanningStore()
 const uiStore = useUiStore()
 
-const activeTab = ref<'parse' | 'android' | 'rules'>('parse')
+const activeTab = ref<'parse' | 'rules'>('parse')
 const rawInput = ref('')
 const parsedItems = ref<ParsedPaymentNotification[]>([])
 const rules = ref<AutoCategoryRule[]>([])
 const logs = ref<AutoCaptureLogItem[]>([])
 const committing = ref(false)
+const csvOpen = ref(false)
+const showAdvancedMacro = ref(false)
 const ruleError = ref<string | null>(null)
 
 const ruleForm = reactive({
@@ -47,14 +50,17 @@ const ruleForm = reactive({
 })
 
 const symbol = computed(() => settingsStore.currencySymbol)
-const origin = computed(() => (typeof window !== 'undefined' ? window.location.origin : 'https://main.money-flow-adj-ct3.pages.dev'))
+const origin = computed(() =>
+  typeof window !== 'undefined' ? window.location.origin : 'https://youmimier.github.io',
+)
 const basePath = computed(() => {
   const b = import.meta.env.BASE_URL || '/'
   return b.endsWith('/') ? b : `${b}/`
 })
 
-const macroNotifyUrl = computed(() => `${origin.value}${basePath.value}?capture=1&auto=1&text={not_title}%20{not_text}`)
-const macroSmsUrl = computed(() => `${origin.value}${basePath.value}?capture=1&auto=1&text={sms_message}`)
+const macroNotifyUrl = computed(
+  () => `${origin.value}${basePath.value}?capture=1&auto=1&text={not_title}%20{not_text}`,
+)
 const filterRegex = '支付|付款|消费|支出|扣款|收款|入账|到账|转出'
 
 const categoryMap = computed(() => {
@@ -94,7 +100,8 @@ watch(
   () => uiStore.autoCaptureOpen,
   async (open) => {
     if (!open) return
-    activeTab.value = uiStore.autoCaptureTab
+    activeTab.value = uiStore.autoCaptureTab === 'rules' ? 'rules' : 'parse'
+    showAdvancedMacro.value = uiStore.autoCaptureTab === 'android'
     await Promise.all([
       settingsStore.categories.length === 0 ? settingsStore.reload() : Promise.resolve(),
       accountStore.load(),
@@ -105,6 +112,29 @@ watch(
 )
 
 watch(rawInput, reparse)
+
+async function pasteFromClipboard(): Promise<void> {
+  try {
+    if (!navigator.clipboard?.readText) {
+      uiStore.showToast('请在下方输入框长按粘贴即可', { tone: 'info' })
+      return
+    }
+    const text = (await navigator.clipboard.readText()).trim()
+    if (!text) {
+      uiStore.showToast('剪贴板是空的，先去复制一条银行短信或支付记录吧', { tone: 'info' })
+      return
+    }
+    rawInput.value = text
+    const hits = parseBatchNotifications(text, settingsStore.categories, accountStore.items)
+    if (hits.length === 0) {
+      uiStore.showToast('已粘贴，但没识别出金额，可手动微调', { tone: 'warning' })
+    } else {
+      uiStore.showToast(`已识别 ${hits.length} 笔，核对无误点下方入账`)
+    }
+  } catch {
+    uiStore.showToast('浏览器未允许读取剪贴板，直接在下方长按粘贴即可', { tone: 'info' })
+  }
+}
 
 function appendSample(text: string): void {
   rawInput.value = rawInput.value.trim() ? `${rawInput.value.trim()}\n${text}` : text
@@ -233,27 +263,54 @@ function clearLogs(): void {
   clearAutoCaptureLogs()
   reloadLocalMeta()
 }
+
+function openCsvImporter(): void {
+  csvOpen.value = true
+}
+
+async function onCsvImported(): Promise<void> {
+  await refreshStores()
+  uiStore.closeAutoCapture()
+}
 </script>
 
 <template>
-  <AppSheet :open="uiStore.autoCaptureOpen" title="自动记账中心" :width="500" @close="uiStore.closeAutoCapture()">
+  <AppSheet :open="uiStore.autoCaptureOpen" title="自动识账" :width="480" @close="uiStore.closeAutoCapture()">
     <div class="ac-wrap">
       <div class="segmented ac-tabs" role="tablist">
         <button type="button" role="tab" :class="{ active: activeTab === 'parse' }" @click="activeTab = 'parse'">
-          通知识别
-        </button>
-        <button type="button" role="tab" :class="{ active: activeTab === 'android' }" @click="activeTab = 'android'">
-          Android 监听
+          一键识账
         </button>
         <button type="button" role="tab" :class="{ active: activeTab === 'rules' }" @click="activeTab = 'rules'">
           分类规则 ({{ rules.length }})
         </button>
       </div>
 
-      <!-- Tab 1: 粘贴短信 / 支付宝 / 微信通知批量识别入账 -->
+      <!-- Tab 1: 零配置直接可用（剪贴板 + 系统分享 + 支付宝/微信 CSV 导入） -->
       <div v-if="activeTab === 'parse'" class="ac-panel">
+        <div class="quick-bar">
+          <button type="button" class="btn btn--primary btn--sm" @click="pasteFromClipboard">
+            📋 读剪贴板识账
+          </button>
+          <button type="button" class="btn btn--soft btn--sm" @click="openCsvImporter">
+            📂 导入支付宝/微信账单
+          </button>
+        </div>
+
+        <p class="zero-tip">
+          零配置用法：手机上复制银行短信/支付账单点上方按钮；把网页「添加到主屏幕」后，也可直接用安卓<b>系统分享 → Money Flow</b>自动记账。
+        </p>
+
+        <textarea
+          v-model="rawInput"
+          class="textarea ac-textarea"
+          rows="3"
+          placeholder="直接粘贴银行短信、支付宝或微信付款记录（支持多条批量）…"
+          aria-label="支付通知文本"
+        />
+
         <div class="sample-row">
-          <span class="field__hint">试试样例：</span>
+          <span class="field__hint">点样例体验：</span>
           <button
             v-for="sample in SAMPLE_NOTIFICATIONS"
             :key="sample.label"
@@ -265,21 +322,13 @@ function clearLogs(): void {
           </button>
         </div>
 
-        <textarea
-          v-model="rawInput"
-          class="textarea ac-textarea"
-          rows="3"
-          placeholder="粘贴银行消费短信、支付宝或微信付款通知（支持多行批量识别，自动匹配账户与分类）…"
-          aria-label="支付通知文本"
-        />
-
         <div v-if="parsedItems.length" class="preview-list">
           <div v-for="(item, idx) in parsedItems" :key="`${idx}-${item.amountCents}`" class="preview-card">
             <div class="preview-card__head">
               <div class="row" style="min-width: 0">
                 <span class="src-badge">{{ item.sourceLabel }}</span>
                 <strong class="preview-merchant">{{ item.note }}</strong>
-                <span v-if="item.matchedRuleKeyword" class="rule-badge">命中规则</span>
+                <span v-if="item.matchedRuleKeyword" class="rule-badge">规则</span>
               </div>
               <div class="row">
                 <strong
@@ -341,59 +390,36 @@ function clearLogs(): void {
         <p v-else-if="rawInput.trim()" class="field__hint">
           未检测到有效金额，请确认文本中包含消费/收款金额（如 38.50元）。
         </p>
-      </div>
 
-      <!-- Tab 2: Android MacroDroid / Tasker 实时监听配置向导 -->
-      <div v-else-if="activeTab === 'android'" class="ac-panel">
-        <div class="guide-card">
-          <div class="guide-step">
-            <span class="step-num">1</span>
-            <div class="step-body">
-              <strong>安装 MacroDroid（安卓免费）并新建宏</strong>
-              <p class="muted text-small">
-                触发器选「通知 → 收到通知」，勾选 <b>支付宝</b>、<b>微信</b>、<b>短信 / 银行 App</b>，文本正则填：
-              </p>
-              <div class="code-box">
-                <code>{{ filterRegex }}</code>
-                <button type="button" class="link-btn" @click="copyText(filterRegex, '过滤正则')">复制</button>
-              </div>
+        <!-- 进阶全自动监听默认收起，保持极简 -->
+        <details class="adv-macro" :open="showAdvancedMacro">
+          <summary class="adv-macro__summary">进阶：付款弹出通知自动入账（可选 MacroDroid）▾</summary>
+          <div class="guide-card">
+            <p class="muted text-small">
+              在 MacroDroid 新建宏：触发器选「通知 → 收到通知（支付宝/微信/短信）」，过滤正则：
+            </p>
+            <div class="code-box">
+              <code>{{ filterRegex }}</code>
+              <button type="button" class="link-btn" @click="copyText(filterRegex, '过滤正则')">复制</button>
             </div>
-          </div>
-
-          <div class="guide-step">
-            <span class="step-num">2</span>
-            <div class="step-body">
-              <strong>动作选「打开网站 / URL」，粘贴下方自动记账链接</strong>
-              <p class="muted text-small">收到支付通知后自动解析商户、匹配银行卡/支付宝账户并入账（内置 2 分钟防重）：</p>
-              <div class="code-box">
-                <code class="code-url">{{ macroNotifyUrl }}</code>
-                <button type="button" class="link-btn" @click="copyText(macroNotifyUrl, '通知监听链接')">复制</button>
-              </div>
-              <div class="code-box" style="margin-top: 6px">
-                <code class="code-url">{{ macroSmsUrl }}</code>
-                <button type="button" class="link-btn" @click="copyText(macroSmsUrl, '短信监听链接')">复制短信版</button>
-              </div>
+            <p class="muted text-small">动作选「打开网站 / URL」，粘贴：</p>
+            <div class="code-box">
+              <code>{{ macroNotifyUrl }}</code>
+              <button type="button" class="link-btn" @click="copyText(macroNotifyUrl, '自动记账链接')">复制</button>
             </div>
+            <button type="button" class="btn btn--soft btn--sm" @click="simulateAndroidPush">
+              现场模拟一次通知自动入账
+            </button>
           </div>
-
-          <div class="guide-step">
-            <span class="step-num">3</span>
-            <div class="step-body">
-              <strong>立刻体验一次实时自动入账</strong>
-              <button type="button" class="btn btn--soft btn--sm" style="margin-top: 6px" @click="simulateAndroidPush">
-                模拟收到支付宝付款通知
-              </button>
-            </div>
-          </div>
-        </div>
+        </details>
 
         <div v-if="logs.length" class="logs-box">
           <div class="row row--between">
-            <span class="text-small muted">最近自动入账记录（{{ logs.length }}）</span>
-            <button type="button" class="link-btn" @click="clearLogs">清空记录</button>
+            <span class="text-small muted">最近自动入账（{{ logs.length }}）</span>
+            <button type="button" class="link-btn" @click="clearLogs">清空</button>
           </div>
           <ul class="log-list">
-            <li v-for="log in logs.slice(0, 5)" :key="log.id" class="log-row">
+            <li v-for="log in logs.slice(0, 4)" :key="log.id" class="log-row">
               <div class="log-main">
                 <strong>{{ log.merchant }}</strong>
                 <span class="muted text-small">{{ log.sourceLabel }} · {{ log.categoryName }} · {{ log.accountName }}</span>
@@ -406,7 +432,7 @@ function clearLogs(): void {
         </div>
       </div>
 
-      <!-- Tab 3: 自定义商户自动分类规则库 -->
+      <!-- Tab 2: 自定义商户自动分类规则库 -->
       <div v-else class="ac-panel">
         <form class="rule-form" @submit.prevent="addManualRule">
           <input
@@ -454,18 +480,24 @@ function clearLogs(): void {
       </div>
     </div>
   </AppSheet>
+
+  <CsvImportSheet
+    :open="csvOpen"
+    @close="csvOpen = false"
+    @imported="onCsvImported"
+  />
 </template>
 
 <style scoped>
 .ac-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 12px;
 }
 
 .ac-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   width: 100%;
 }
 
@@ -478,7 +510,22 @@ function clearLogs(): void {
 .ac-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 11px;
+}
+
+.quick-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.zero-tip {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  background: var(--color-bg);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
 }
 
 .sample-row {
@@ -498,7 +545,7 @@ function clearLogs(): void {
 }
 
 .ac-textarea {
-  min-height: 82px;
+  min-height: 76px;
   font-size: var(--font-sm);
 }
 
@@ -580,48 +627,33 @@ function clearLogs(): void {
   color: var(--color-danger);
 }
 
-/* Android 向导 */
+/* 可折叠进阶配置 */
+.adv-macro {
+  border-top: 1px solid var(--color-hairline);
+  padding-top: 8px;
+}
+
+.adv-macro__summary {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  list-style: none;
+  padding: 4px 0;
+}
+
+.adv-macro__summary::-webkit-details-marker {
+  display: none;
+}
+
 .guide-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  padding: 14px;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
   border-radius: var(--radius-md);
   background: var(--color-bg);
   overflow: hidden;
-}
-
-.guide-step {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.step-num {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--color-primary);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  flex: none;
-  margin-top: 1px;
-}
-
-.step-body {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-}
-
-.step-body strong {
-  font-size: var(--font-sm);
 }
 
 .code-box {

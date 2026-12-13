@@ -1,6 +1,6 @@
-/* Money Flow Service Worker：应用外壳缓存 + 导航网络优先 + 可控版本升级 */
-const CACHE_NAME = 'money-flow-shell-v2'
-const APP_SHELL = ['/', '/index.html', '/manifest.json']
+/* Money Flow Service Worker：应用外壳缓存 + 导航网络优先 + 兼容子路径部署（如 GitHub Pages） */
+const CACHE_NAME = 'money-flow-shell-v3'
+const APP_SHELL = ['./', './index.html', './manifest.json']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)))
@@ -33,11 +33,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy))
+          if (response.ok) {
+            const copy = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy))
+          }
           return response
         })
-        .catch(() => caches.match('/index.html')),
+        .catch(() => caches.match('./index.html')),
     )
     return
   }

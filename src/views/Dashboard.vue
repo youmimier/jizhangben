@@ -16,6 +16,11 @@ import { usePlanningStore } from '@/stores/planningStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { useUiStore } from '@/stores/uiStore'
 import { ACCOUNT_TYPE_LABELS, type AccountWithBalance } from '@/services/accountService'
+import {
+  commitCapturedPayment,
+  parseBatchNotifications,
+  setupQuickAccountKit,
+} from '@/services/autoCaptureService'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
 import { isDemoLoaded } from '@/services/demoService'
 import { exportBackupToFile, getLastBackupAt } from '@/services/exportService'
@@ -375,6 +380,79 @@ function openEditAccount(acc: AccountWithBalance): void {
   accountSheetOpen.value = true
 }
 
+const quickKitBusy = ref(false)
+async function applyQuickAccountKit(): Promise<void> {
+  if (quickKitBusy.value) return
+  quickKitBusy.value = true
+  try {
+    const count = await setupQuickAccountKit()
+    await accountStore.load()
+    uiStore.bumpDataVersion()
+    uiStore.showToast(count > 0 ? `已一键配齐 ${count} 个常用账户（支付宝 / 微信零钱 / 银行卡）` : '常用账户已配齐')
+  } finally {
+    quickKitBusy.value = false
+  }
+}
+
+/** 一键读取剪贴板里的银行短信/支付宝/微信付款文本并自动分类入账；未命中则直接打开自动识账面板 */
+async function oneTapClipboardCapture(): Promise<void> {
+  try {
+    if (navigator.clipboard?.readText) {
+      const clipText = (await navigator.clipboard.readText()).trim()
+      if (clipText) {
+        const parsedList = parseBatchNotifications(clipText, settingsStore.categories, accountStore.items)
+        if (parsedList.length > 0) {
+          let saved = 0
+          let lastTxId: string | undefined
+          for (const item of parsedList) {
+            const res = await commitCapturedPayment(item)
+            if (res.status === 'saved') {
+              saved += 1
+              lastTxId = res.transaction?.id
+            }
+          }
+          if (saved > 0) {
+            await Promise.all([
+              transactionStore.refresh(),
+              budgetStore.refresh(),
+              planningStore.reload(),
+              accountStore.load(),
+            ])
+            uiStore.bumpDataVersion()
+            const first = parsedList[0]
+            const msg =
+              saved === 1
+                ? `剪贴板自动入账 · ${first.note} ${first.type === 'income' ? '+' : '-'}${fmt(first.amountCents)}（${first.categoryName ?? '已分类'} · ${first.accountName}）`
+                : `已从剪贴板自动入账 ${saved} 笔`
+            uiStore.showToast(msg, {
+              duration: 5000,
+              actionLabel: saved === 1 && lastTxId ? '撤销' : undefined,
+              onAction:
+                saved === 1 && lastTxId
+                  ? async () => {
+                      await transactionStore.remove(lastTxId!)
+                      await Promise.all([
+                        transactionStore.refresh(),
+                        budgetStore.refresh(),
+                        planningStore.reload(),
+                        accountStore.load(),
+                      ])
+                      uiStore.bumpDataVersion()
+                      uiStore.showToast('已撤销', { tone: 'info' })
+                    }
+                  : undefined,
+            })
+            return
+          }
+        }
+      }
+    }
+  } catch {
+    // 浏览器未授权剪贴板时，平滑退回到粘贴面板
+  }
+  uiStore.openAutoCapture('parse')
+}
+
 /** 智能周期总结（今日 / 本周 / 本月） */
 const summaryPeriod = ref<SummaryPeriod>('month')
 const summaryInsight = ref<PeriodInsight | null>(null)
@@ -571,6 +649,18 @@ onMounted(load)
           <strong class="account-tile__amount money">{{ fmt(acc.balanceCents) }}</strong>
         </div>
 
+        <button
+          v-if="accountStore.items.length <= 1"
+          type="button"
+          class="account-tile account-tile--kit"
+          :disabled="quickKitBusy"
+          @click="applyQuickAccountKit"
+        >
+          <span class="account-tile__plus">⚡</span>
+          <span class="account-tile__add-label">一键配齐</span>
+          <span class="account-tile__sub">支付宝/微信/银行卡</span>
+        </button>
+
         <button type="button" class="account-tile account-tile--add" @click="openCreateAccount">
           <span class="account-tile__plus">+</span>
           <span class="account-tile__add-label">添加账户</span>
@@ -625,6 +715,14 @@ onMounted(load)
             @click="uiStore.openQuickRecord({ type: 'expense', accountId: accountStore.selectedAccountId ?? undefined })"
           >
             记一笔
+          </button>
+          <button
+            type="button"
+            class="btn btn--soft"
+            title="一键读取剪贴板短信/支付宝自动识账"
+            @click="oneTapClipboardCapture"
+          >
+            ⚡ 识账
           </button>
           <button
             type="button"
@@ -691,8 +789,8 @@ onMounted(load)
         </ul>
 
         <div class="insight-foot">
-          <button type="button" class="link-btn" @click="uiStore.openAutoCapture('android')">
-            配置 Android 自动记账 ›
+          <button type="button" class="link-btn" @click="uiStore.openAutoCapture('parse')">
+            一键识账 / 导入支付宝微信账单 ›
           </button>
           <RouterLink to="/statistics" class="link-btn">更多报表</RouterLink>
         </div>
@@ -1127,6 +1225,23 @@ onMounted(load)
   letter-spacing: -0.015em;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-tile--kit {
+  flex: 0 0 132px;
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+  border: 1.5px dashed color-mix(in srgb, var(--color-primary) 45%, transparent);
+  box-shadow: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.account-tile__sub {
+  font-size: 10px;
+  opacity: 0.85;
   white-space: nowrap;
 }
 
