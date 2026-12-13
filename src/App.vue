@@ -12,6 +12,7 @@ import { useAccountStore } from '@/stores/accountStore'
 import { usePlanningStore } from '@/stores/planningStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { commitCapturedPayment, parseCaptureFromQuery } from '@/services/autoCaptureService'
+import { drainNativeCapturedPayments, isNativeAndroidApp } from '@/services/androidBridge'
 import { formatCents } from '@/utils/money'
 
 const route = useRoute()
@@ -156,8 +157,57 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
+let drainingNative = false
+
+async function syncNativePayments(): Promise<void> {
+  if (!isNativeAndroidApp() || drainingNative) return
+  drainingNative = true
+  try {
+    const res = await drainNativeCapturedPayments()
+    if (res.saved.length === 0) return
+    await Promise.all([
+      transactionStore.refresh(),
+      budgetStore.refresh(),
+      planningStore.reload(),
+      accountStore.load(),
+    ])
+    uiStore.bumpDataVersion()
+    const sym = settingsStore.currencySymbol
+    if (res.saved.length === 1) {
+      const first = res.saved[0]
+      const sign = first.type === 'income' ? '+' : first.type === 'transfer' ? '' : '-'
+      uiStore.showToast(
+        `付款已自动记账 · ${first.note} ${sign}${formatCents(first.amountCents, { symbol: sym })}（${first.categoryName ?? '已分类'} · ${first.accountName}）`,
+        { duration: 4500 },
+      )
+    } else {
+      uiStore.showToast(`后台已自动记账并分类 ${res.saved.length} 笔`, { duration: 4500 })
+    }
+  } finally {
+    drainingNative = false
+  }
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible') {
+    void syncNativePayments()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.__onAndroidPaymentCaptured = () => {
+    void syncNativePayments()
+  }
+  void syncNativePayments()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  delete window.__onAndroidPaymentCaptured
+})
 </script>
 
 <template>

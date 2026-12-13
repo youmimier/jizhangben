@@ -7,3 +7,8 @@ dist-ssr
 coverage
 *.log
 scripts/screenshots/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+MoneyFlow.apk

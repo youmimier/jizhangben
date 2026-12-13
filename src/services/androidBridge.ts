@@ -1,0 +1,156 @@
+/**
+ * Android 原生 App（MoneyFlow.apk）JS 桥接层。
+ *
+ * 当运行在原生 Android APK 的 WebView 内时，window.MoneyFlowNative 会由 MainActivity 注入：
+ * - 实时监听支付宝 / 微信 / 银行 App / 银行短信通知（即使 App 处于后台/锁屏也能持久化缓存）
+ * - 回到 App 或实时收到通知时自动拉取待入账队列 → 解析金额/商户/账户/分类 → 自动写入 IndexedDB
+ * - 在纯浏览器环境下所有函数安全降级为无操作（isNativeAndroidApp() === false）
+ */
+
+import { db } from '@/db/db'
+import { listAccountsWithBalances } from '@/services/accountService'
+import {
+  commitCapturedPayment,
+  parsePaymentNotification,
+  setupQuickAccountKit,
+  type ParsedPaymentNotification,
+} from '@/services/autoCaptureService'
+
+export interface NativeCapturedNotification {
+  id: string
+  pkg: string
+  title: string
+  text: string
+  timestamp: number
+}
+
+export interface MoneyFlowNativeBridge {
+  isNativeApp(): boolean
+  isNotificationAccessEnabled(): boolean
+  openNotificationAccessSettings(): void
+  drainPendingPayments(): string
+  getPendingCount(): number
+  getAppVersion(): string
+}
+
+declare global {
+  interface Window {
+    MoneyFlowNative?: MoneyFlowNativeBridge
+    __onAndroidPaymentCaptured?: () => void
+  }
+}
+
+export function isNativeAndroidApp(): boolean {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.MoneyFlowNative?.isNativeApp?.())
+  } catch {
+    return false
+  }
+}
+
+export function isAndroidListenerEnabled(): boolean {
+  try {
+    return Boolean(window.MoneyFlowNative?.isNotificationAccessEnabled?.())
+  } catch {
+    return false
+  }
+}
+
+export function openAndroidListenerSettings(): void {
+  try {
+    window.MoneyFlowNative?.openNotificationAccessSettings?.()
+  } catch {
+    // ignore outside native app
+  }
+}
+
+function channelHintFromPackage(pkg: string): string {
+  const lower = pkg.toLowerCase()
+  if (lower.includes('alipay')) return '支付宝'
+  if (lower.includes('tencent.mm')) return '微信支付'
+  if (lower.includes('cmb')) return '招商银行'
+  if (lower.includes('icbc')) return '工商银行'
+  if (lower.includes('chinamworld.main')) return '建设银行'
+  if (lower.includes('bankabc')) return '农业银行'
+  if (lower.includes('bocmbci')) return '中国银行'
+  if (lower.includes('bankcomm')) return '交通银行'
+  if (lower.includes('spdb')) return '浦发银行'
+  if (lower.includes('pingan')) return '平安银行'
+  if (lower.includes('ecitic')) return '中信银行'
+  if (lower.includes('cib')) return '兴业银行'
+  if (lower.includes('cmbc')) return '民生银行'
+  if (lower.includes('cebbank')) return '光大银行'
+  if (lower.includes('cgbchina')) return '广发银行'
+  if (lower.includes('psbc')) return '邮储银行'
+  return ''
+}
+
+function localDateKeyFromMs(ts: number): string {
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export interface DrainNativeResult {
+  saved: ParsedPaymentNotification[]
+  duplicates: number
+  ignored: number
+}
+
+/**
+ * 拉取 Android 原生后台捕获的支付通知队列，自动匹配账户与分类并写入 IndexedDB。
+ */
+export async function drainNativeCapturedPayments(): Promise<DrainNativeResult> {
+  const bridge = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
+  if (!bridge?.drainPendingPayments) {
+    return { saved: [], duplicates: 0, ignored: 0 }
+  }
+
+  let rawItems: NativeCapturedNotification[] = []
+  try {
+    const json = bridge.drainPendingPayments()
+    const parsed = JSON.parse(json)
+    if (Array.isArray(parsed)) rawItems = parsed as NativeCapturedNotification[]
+  } catch {
+    return { saved: [], duplicates: 0, ignored: 0 }
+  }
+
+  if (rawItems.length === 0) {
+    return { saved: [], duplicates: 0, ignored: 0 }
+  }
+
+  // 如果用户还没建多账户，首次自动监听入账时自动配齐「支付宝 / 微信零钱 / 银行卡」
+  let accounts = await listAccountsWithBalances()
+  if (accounts.length <= 1) {
+    await setupQuickAccountKit()
+    accounts = await listAccountsWithBalances()
+  }
+  const categories = await db.categories.toArray()
+
+  const saved: ParsedPaymentNotification[] = []
+  let duplicates = 0
+  let ignored = 0
+
+  for (const item of rawItems) {
+    const channelHint = channelHintFromPackage(item.pkg || '')
+    const combined = [channelHint, item.title, item.text].filter(Boolean).join(' ').trim()
+    const parsed = parsePaymentNotification(combined, categories, accounts, {
+      baseToday: localDateKeyFromMs(item.timestamp),
+      explicitAccount: channelHint || undefined,
+    })
+
+    if (!parsed) {
+      ignored += 1
+      continue
+    }
+
+    const res = await commitCapturedPayment(parsed)
+    if (res.status === 'saved') saved.push(parsed)
+    else duplicates += 1
+  }
+
+  return { saved, duplicates, ignored }
+}

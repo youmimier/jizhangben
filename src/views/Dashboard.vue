@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import MoneyCard from '@/components/MoneyCard.vue'
 import BudgetProgress from '@/components/BudgetProgress.vue'
@@ -21,6 +21,11 @@ import {
   parseBatchNotifications,
   setupQuickAccountKit,
 } from '@/services/autoCaptureService'
+import {
+  isAndroidListenerEnabled,
+  isNativeAndroidApp,
+  openAndroidListenerSettings,
+} from '@/services/androidBridge'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
 import { isDemoLoaded } from '@/services/demoService'
 import { exportBackupToFile, getLastBackupAt } from '@/services/exportService'
@@ -549,7 +554,28 @@ watch(
   },
 )
 
-onMounted(load)
+const nativeAndroid = ref(isNativeAndroidApp())
+const nativeListenerOn = ref(isAndroidListenerEnabled())
+
+function refreshNativeStatus(): void {
+  nativeAndroid.value = isNativeAndroidApp()
+  nativeListenerOn.value = isAndroidListenerEnabled()
+}
+
+function openNativePermission(): void {
+  openAndroidListenerSettings()
+}
+
+onMounted(() => {
+  void load()
+  window.addEventListener('focus', refreshNativeStatus)
+  document.addEventListener('visibilitychange', refreshNativeStatus)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshNativeStatus)
+  document.removeEventListener('visibilitychange', refreshNativeStatus)
+})
 </script>
 
 <template>
@@ -615,6 +641,21 @@ onMounted(load)
     </div>
     <p v-if="backupMessage" class="backup-done">{{ backupMessage }}</p>
     <p v-if="loadError" class="slim-notice text-danger">{{ loadError }}</p>
+
+    <!-- 原生 Android APK 内专属：一键开启/查看实时付款自动监听状态 -->
+    <div v-if="nativeAndroid && !nativeListenerOn" class="native-banner native-banner--prompt">
+      <div class="native-banner__text">
+        <strong>开启付款自动记账</strong>
+        <span>授权「通知使用权」后，支付宝/微信/银行卡付款自动入账分类</span>
+      </div>
+      <button type="button" class="btn btn--primary btn--sm" @click="openNativePermission">
+        去开启
+      </button>
+    </div>
+    <div v-else-if="nativeAndroid && nativeListenerOn" class="native-banner native-banner--live">
+      <span class="live-dot" />
+      <span>付款自动记账运行中 · 实时监听支付宝 / 微信 / 银行通知</span>
+    </div>
 
     <!-- Wallet 标志性顶部多账户彩卡区 -->
     <section class="accounts-section" aria-label="账户列表">
@@ -1124,6 +1165,47 @@ onMounted(load)
   font-size: var(--font-xs);
   color: var(--color-primary);
   margin-bottom: 10px;
+}
+
+.native-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+  font-size: var(--font-xs);
+}
+
+.native-banner--prompt {
+  background: var(--color-primary-wash);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
+}
+
+.native-banner__text {
+  display: grid;
+  gap: 2px;
+  color: var(--color-text);
+}
+
+.native-banner__text span {
+  color: var(--color-text-muted);
+}
+
+.native-banner--live {
+  justify-content: flex-start;
+  background: var(--color-card);
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  flex: none;
 }
 
 /* ----------------------------- Wallet 顶部账户彩卡条 ----------------------------- */
