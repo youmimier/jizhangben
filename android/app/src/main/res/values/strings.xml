@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Money Flow</string>
-    <string name="listener_label">Money Flow 付款自动记账</string>
+    <string name="listener_label">Money Flow 通知自动记账</string>
+    <string name="accessibility_label">Money Flow 支付页自动记账</string>
+    <string name="accessibility_description">仅在支付宝、微信、云闪付的「支付成功」页面读取金额与商户名称，在手机本地自动分类记账，绝不上传任何数据。</string>
 </resources>

@@ -1,10 +1,13 @@
 package com.moneyflow.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -17,6 +20,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : AppCompatActivity() {
@@ -30,6 +34,11 @@ class MainActivity : AppCompatActivity() {
             filePathCallback = null
             val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
             callback.onReceiveValue(uris)
+        }
+
+    private val smsPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            notifyStatusChanged()
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -64,7 +73,6 @@ class MainActivity : AppCompatActivity() {
                 val url = request.url
                 if (url.host == "appassets.androidplatform.net") {
                     val path = url.path ?: "/"
-                    // 静态文件走 www/ 映射，SPA 路由回退到 www/index.html
                     val mappedPath = if (path == "/" || !path.contains('.')) {
                         "/www/index.html"
                     } else if (path.startsWith("/www/")) {
@@ -129,12 +137,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        notifyStatusChanged()
         webView.evaluateJavascript("window.__onAndroidPaymentCaptured && window.__onAndroidPaymentCaptured();", null)
     }
 
     override fun onDestroy() {
         PaymentQueue.onCapturedListener = null
         super.onDestroy()
+    }
+
+    private fun notifyStatusChanged() {
+        runOnUiThread {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('moneyflow-native-status'));", null)
+        }
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -152,9 +167,71 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun checkAccessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val target = "$packageName/${PaymentAccessibilityService::class.java.name}"
+        val shortTarget = "$packageName/.PaymentAccessibilityService"
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabled)
+        while (splitter.hasNext()) {
+            val svc = splitter.next()
+            if (svc.equals(target, ignoreCase = true) || svc.equals(shortTarget, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+
     inner class NativeBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun isSmsPermissionGranted(): Boolean {
+            val receive = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECEIVE_SMS)
+            val read = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS)
+            return receive == PackageManager.PERMISSION_GRANTED && read == PackageManager.PERMISSION_GRANTED
+        }
+
+        @JavascriptInterface
+        fun requestSmsPermission() {
+            runOnUiThread {
+                smsPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS),
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun isAccessibilityEnabled(): Boolean = checkAccessibilityEnabled()
+
+        @JavascriptInterface
+        fun openAccessibilitySettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppDetailsSettings() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+        }
 
         @JavascriptInterface
         fun isNotificationAccessEnabled(): Boolean {
@@ -184,6 +261,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.0.0"
+        fun getAppVersion(): String = "1.1.0"
     }
 }

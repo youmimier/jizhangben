@@ -22,9 +22,11 @@ import {
   setupQuickAccountKit,
 } from '@/services/autoCaptureService'
 import {
-  isAndroidListenerEnabled,
-  isNativeAndroidApp,
-  openAndroidListenerSettings,
+  getNativeCaptureStatus,
+  openAndroidAccessibilitySettings,
+  openAndroidAppDetails,
+  requestAndroidSmsPermission,
+  type NativeCaptureStatus,
 } from '@/services/androidBridge'
 import { getPeriodInsight, type PeriodInsight, type SummaryPeriod } from '@/services/summaryService'
 import { isDemoLoaded } from '@/services/demoService'
@@ -554,26 +556,34 @@ watch(
   },
 )
 
-const nativeAndroid = ref(isNativeAndroidApp())
-const nativeListenerOn = ref(isAndroidListenerEnabled())
+const nativeStatus = ref<NativeCaptureStatus>(getNativeCaptureStatus())
+
+const nativeAllReady = computed(
+  () => nativeStatus.value.smsGranted && nativeStatus.value.accessibilityOn,
+)
+
+const nativeActiveLabels = computed(() => {
+  const list: string[] = []
+  if (nativeStatus.value.accessibilityOn) list.push('支付页识屏')
+  if (nativeStatus.value.smsGranted) list.push('银行短信')
+  if (nativeStatus.value.notificationOn) list.push('通知栏')
+  return list.join(' · ')
+})
 
 function refreshNativeStatus(): void {
-  nativeAndroid.value = isNativeAndroidApp()
-  nativeListenerOn.value = isAndroidListenerEnabled()
-}
-
-function openNativePermission(): void {
-  openAndroidListenerSettings()
+  nativeStatus.value = getNativeCaptureStatus()
 }
 
 onMounted(() => {
   void load()
   window.addEventListener('focus', refreshNativeStatus)
+  window.addEventListener('moneyflow-native-status', refreshNativeStatus)
   document.addEventListener('visibilitychange', refreshNativeStatus)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshNativeStatus)
+  window.removeEventListener('moneyflow-native-status', refreshNativeStatus)
   document.removeEventListener('visibilitychange', refreshNativeStatus)
 })
 </script>
@@ -642,19 +652,47 @@ onBeforeUnmount(() => {
     <p v-if="backupMessage" class="backup-done">{{ backupMessage }}</p>
     <p v-if="loadError" class="slim-notice text-danger">{{ loadError }}</p>
 
-    <!-- 原生 Android APK 内专属：一键开启/查看实时付款自动监听状态 -->
-    <div v-if="nativeAndroid && !nativeListenerOn" class="native-banner native-banner--prompt">
-      <div class="native-banner__text">
+    <!-- 原生 Android APK 内专属：小米/安卓双引擎自动记账状态卡（银行短信直读 + 微信/支付宝支付页识屏） -->
+    <div v-if="nativeStatus.isNative && !nativeAllReady" class="native-card">
+      <div class="native-card__head">
         <strong>开启付款自动记账</strong>
-        <span>授权「通知使用权」后，支付宝/微信/银行卡付款自动入账分类</span>
+        <span v-if="nativeActiveLabels" class="native-live-chip">已开启：{{ nativeActiveLabels }}</span>
       </div>
-      <button type="button" class="btn btn--primary btn--sm" @click="openNativePermission">
-        去开启
+
+      <div class="native-row">
+        <div class="native-row__main">
+          <strong>1. 银行卡短信自动记账</strong>
+          <span>直接弹窗点允许即可，不受小米受限设置拦截</span>
+        </div>
+        <span v-if="nativeStatus.smsGranted" class="native-ok">已开启</span>
+        <button v-else type="button" class="btn btn--primary btn--sm" @click="requestAndroidSmsPermission">
+          允许短信
+        </button>
+      </div>
+
+      <div class="native-row">
+        <div class="native-row__main">
+          <strong>2. 微信 / 支付宝支付页自动识屏</strong>
+          <span>扫码付完款弹出「支付成功」瞬间自动记账分类</span>
+        </div>
+        <span v-if="nativeStatus.accessibilityOn" class="native-ok">已开启</span>
+        <button v-else type="button" class="btn btn--soft btn--sm" @click="openAndroidAccessibilitySettings">
+          开启识屏
+        </button>
+      </div>
+
+      <button
+        v-if="!nativeStatus.accessibilityOn"
+        type="button"
+        class="native-unlock-link"
+        @click="openAndroidAppDetails"
+      >
+        小米手机开关灰掉点不了？点此进应用信息 → 右上角 ⋮ 允许受限制设置 ›
       </button>
     </div>
-    <div v-else-if="nativeAndroid && nativeListenerOn" class="native-banner native-banner--live">
+    <div v-else-if="nativeStatus.isNative && nativeAllReady" class="native-banner native-banner--live">
       <span class="live-dot" />
-      <span>付款自动记账运行中 · 实时监听支付宝 / 微信 / 银行通知</span>
+      <span>付款自动记账运行中（{{ nativeActiveLabels }}）</span>
     </div>
 
     <!-- Wallet 标志性顶部多账户彩卡区 -->
@@ -1167,6 +1205,72 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 
+.native-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, var(--color-divider));
+  margin-bottom: 12px;
+}
+
+.native-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-sm);
+}
+
+.native-live-chip {
+  font-size: 11px;
+  color: var(--color-primary);
+  background: var(--color-primary-wash);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.native-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.native-row__main {
+  display: grid;
+  gap: 2px;
+  font-size: var(--font-xs);
+}
+
+.native-row__main strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.native-row__main span {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.native-ok {
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.native-unlock-link {
+  text-align: left;
+  font-size: 11px;
+  color: var(--color-transfer);
+  padding-top: 6px;
+  border-top: 1px solid var(--color-hairline);
+}
+
 .native-banner {
   display: flex;
   align-items: center;
@@ -1176,21 +1280,6 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   margin-bottom: 12px;
   font-size: var(--font-xs);
-}
-
-.native-banner--prompt {
-  background: var(--color-primary-wash);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
-}
-
-.native-banner__text {
-  display: grid;
-  gap: 2px;
-  color: var(--color-text);
-}
-
-.native-banner__text span {
-  color: var(--color-text-muted);
 }
 
 .native-banner--live {

@@ -26,11 +26,23 @@ export interface NativeCapturedNotification {
 
 export interface MoneyFlowNativeBridge {
   isNativeApp(): boolean
+  isSmsPermissionGranted?(): boolean
+  requestSmsPermission?(): void
+  isAccessibilityEnabled?(): boolean
+  openAccessibilitySettings?(): void
+  openAppDetailsSettings?(): void
   isNotificationAccessEnabled(): boolean
   openNotificationAccessSettings(): void
   drainPendingPayments(): string
   getPendingCount(): number
   getAppVersion(): string
+}
+
+export interface NativeCaptureStatus {
+  isNative: boolean
+  smsGranted: boolean
+  accessibilityOn: boolean
+  notificationOn: boolean
 }
 
 declare global {
@@ -61,6 +73,43 @@ export function openAndroidListenerSettings(): void {
     window.MoneyFlowNative?.openNotificationAccessSettings?.()
   } catch {
     // ignore outside native app
+  }
+}
+
+export function getNativeCaptureStatus(): NativeCaptureStatus {
+  const b = typeof window !== 'undefined' ? window.MoneyFlowNative : undefined
+  if (!b?.isNativeApp?.()) {
+    return { isNative: false, smsGranted: false, accessibilityOn: false, notificationOn: false }
+  }
+  return {
+    isNative: true,
+    smsGranted: Boolean(b.isSmsPermissionGranted?.()),
+    accessibilityOn: Boolean(b.isAccessibilityEnabled?.()),
+    notificationOn: Boolean(b.isNotificationAccessEnabled?.()),
+  }
+}
+
+export function requestAndroidSmsPermission(): void {
+  try {
+    window.MoneyFlowNative?.requestSmsPermission?.()
+  } catch {
+    // ignore
+  }
+}
+
+export function openAndroidAccessibilitySettings(): void {
+  try {
+    window.MoneyFlowNative?.openAccessibilitySettings?.()
+  } catch {
+    // ignore
+  }
+}
+
+export function openAndroidAppDetails(): void {
+  try {
+    window.MoneyFlowNative?.openAppDetailsSettings?.()
+  } catch {
+    // ignore
   }
 }
 
