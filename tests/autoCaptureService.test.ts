@@ -176,4 +176,17 @@ describe('Android 通知与银行短信自动识别引擎', () => {
     expect(r2.status).toBe('duplicate')
     expect(await db.transactions.count()).toBe(1)
   })
+
+  it('「消费退款 / 支付退款」优先判定为收入而非支出', async () => {
+    const categories = await db.categories.toArray()
+    const accounts = await listAccountsWithBalances()
+    const parsed = parsePaymentNotification(
+      '【招商银行】您尾号1234信用卡消费退款人民币88.00元（淘宝）',
+      categories,
+      accounts,
+      { baseToday: '2026-12-13' },
+    )
+    expect(parsed?.type).toBe('income')
+    expect(parsed?.amountCents).toBe(8800)
+  })
 })

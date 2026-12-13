@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { useUiStore } from '@/stores/uiStore'
 import { ACCOUNT_TYPE_LABELS, type AccountWithBalance } from '@/services/accountService'
+import { isNativeAndroidApp } from '@/services/androidBridge'
 import { formatCents } from '@/utils/money'
 import {
   createCategory,
@@ -50,6 +51,10 @@ const accountStore = useAccountStore()
 const uiStore = useUiStore()
 const accountSheetOpen = ref(false)
 const editingAccount = ref<AccountWithBalance | null>(null)
+const isNative = isNativeAndroidApp()
+const appVersion = computed(() =>
+  isNative ? window.MoneyFlowNative?.getAppVersion?.() || '2.4.0' : '2.4.0 Web',
+)
 
 function openCreateAccount(): void {
   editingAccount.value = null
@@ -786,6 +791,18 @@ onMounted(async () => {
       </button>
     </div>
 
+    <footer class="about-footer">
+      <span class="muted text-small">Money Flow v{{ appVersion }} · 数据仅存本机</span>
+      <a
+        href="https://github.com/youmimier/jizhangben/releases/download/android-latest/MoneyFlow.apk"
+        target="_blank"
+        rel="noopener"
+        class="about-link"
+      >
+        {{ isNative ? '检查 / 下载新版 APK ›' : '下载安卓原生 APK ›' }}
+      </a>
+    </footer>
+
     <ConfirmDialog
       :open="importConfirmOpen"
       title="导入备份并覆盖当前数据？"
@@ -1356,5 +1373,19 @@ onMounted(async () => {
 .acc-setting-main strong {
   font-size: var(--font-sm);
   font-weight: 600;
+}
+
+.about-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px 12px;
+}
+
+.about-link {
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-primary);
 }
 </style>

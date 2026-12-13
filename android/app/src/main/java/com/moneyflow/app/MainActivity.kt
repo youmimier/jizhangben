@@ -80,6 +80,22 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(NativeBridge(), "MoneyFlowNative")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val url = request.url
+                if (url.host != "appassets.androidplatform.net" && (url.scheme == "https" || url.scheme == "http")) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                        return true
+                    } catch (_: Exception) {
+                        return false
+                    }
+                }
+                return false
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest,
@@ -428,6 +444,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAppVersion(): String = "2.3.0"
+        fun getAppVersion(): String = "2.4.0"
     }
 }

@@ -421,6 +421,9 @@ function detectType(text: string, explicitType?: string): TransactionType {
   const hasTransfer = TRANSFER_HINTS.some((kw) => text.includes(kw))
   if (hasTransfer) return 'transfer'
 
+  // 退款/退回/返现优先级高于「消费/支付」（防止「消费退款 38.5元」被误判为支出）
+  if (/退款|退回|退还|返现|退税/.test(text)) return 'income'
+
   // 优先检查明确收支词（注意：收款方属于支出通知里的字段，需排除“收款方”）
   const textWithoutPayee = text.replace(/收款方/g, '')
   const hasIncome = INCOME_HINTS.some((kw) => textWithoutPayee.includes(kw))
