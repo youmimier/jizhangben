@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { CategoryType, TransactionType } from '@prisma/client'
+import { CategoryType, IncomePlanStatus, TransactionType } from '@prisma/client'
 import { requireAuthUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { dateKeyToUtcDate, todayDateKey, utcDateToDateKey } from '@/lib/cycle'
@@ -7,7 +7,10 @@ import { toNumberCents } from '@/lib/money'
 import { confirmIncomeSchema } from '@/lib/validators'
 
 /**
- * 确认工资收入到账（严格遵守 PRD 3.3：用户确认实际到账后才计入实际收入与账户余额）
+ * 改写本周期预计收入 & 确认/改写实际到账收入：
+ * - 允许随时修改本周期「预计收入」与「实际到账收入」（可增可减、可改回 0 待到账）
+ * - 实际到账收入与对应的工资 INCOME 交易严格同步，避免重复入账或账户余额漂移
+ * - 可选同步更新为未来周期的默认预计月收入（不影响其他历史周期）
  */
 export async function POST(request: Request) {
   const { user, response } = await requireAuthUser()
@@ -31,13 +34,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '收入计划不存在' }, { status: 404 })
     }
 
-    const prevActual = toNumberCents(plan.actualAmountCents)
-    const nextActual = d.status === 'PENDING' || d.status === 'CANCELLED' ? 0 : d.actualAmountCents
-    const deltaCents = nextActual - prevActual
+    const nextExpected =
+      d.expectedAmountCents !== undefined
+        ? d.expectedAmountCents
+        : toNumberCents(plan.expectedAmountCents)
+
+    const nextActual = d.status === 'CANCELLED' ? 0 : d.actualAmountCents
+
+    const nextStatus: IncomePlanStatus =
+      d.status === 'CANCELLED'
+        ? 'CANCELLED'
+        : nextActual <= 0
+          ? 'PENDING'
+          : nextExpected > 0 && nextActual < nextExpected
+            ? 'PARTIAL'
+            : 'RECEIVED'
 
     const defaultAccount =
       (d.accountId
         ? await prisma.account.findFirst({ where: { id: d.accountId, userId: user.id } })
+        : null) ??
+      (plan.accountId
+        ? await prisma.account.findFirst({ where: { id: plan.accountId, userId: user.id } })
         : null) ??
       (await prisma.account.findFirst({
         where: { userId: user.id, isActive: true, isSavings: false },
@@ -53,22 +71,71 @@ export async function POST(request: Request) {
       orderBy: { sortOrder: 'asc' },
     })
 
-    const receivedDateStr = d.receivedDate || todayDateKey()
+    const receivedDateStr =
+      d.receivedDate || (plan.receivedDate ? utcDateToDateKey(plan.receivedDate) : todayDateKey())
 
     const updatedPlan = await prisma.$transaction(async (tx) => {
-      // 若有实际新增到账金额，自动生成对应的正式收入交易（以实际到账为准）
-      if (deltaCents > 0) {
+      // 1. 若改写了本周期预计收入，同步更新本周期快照（可选同步至未来默认设置）
+      if (d.expectedAmountCents !== undefined) {
+        await tx.budgetCycle.update({
+          where: { id: plan.cycleId },
+          data: { plannedIncomeCents: BigInt(nextExpected) },
+        })
+        if (d.applyAsDefault) {
+          await tx.userSetting.updateMany({
+            where: { userId: user.id },
+            data: { expectedMonthlyIncomeCents: BigInt(nextExpected) },
+          })
+        }
+      }
+
+      // 2. 精确同步本周期的工资到账 INCOME 交易（支持随时改大、改小或改回 0）
+      const existingSalaryTxs = await tx.transaction.findMany({
+        where: {
+          userId: user.id,
+          cycleId: plan.cycleId,
+          type: TransactionType.INCOME,
+          note: { startsWith: '工资' },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+
+      if (nextActual <= 0) {
+        if (existingSalaryTxs.length > 0) {
+          await tx.transaction.deleteMany({
+            where: { id: { in: existingSalaryTxs.map((t) => t.id) } },
+          })
+        }
+      } else if (existingSalaryTxs.length > 0) {
+        // 保留第一条并更新为最新实际到账金额，移除多余历史分批条目，确保总额 100% 一致
+        const [primary, ...extras] = existingSalaryTxs
+        if (extras.length > 0) {
+          await tx.transaction.deleteMany({
+            where: { id: { in: extras.map((t) => t.id) } },
+          })
+        }
+        await tx.transaction.update({
+          where: { id: primary.id },
+          data: {
+            amountCents: BigInt(nextActual),
+            accountId: defaultAccount.id,
+            categoryId: salaryCat?.id ?? primary.categoryId,
+            date: dateKeyToUtcDate(receivedDateStr),
+            note: d.note?.trim() || (nextStatus === 'PARTIAL' ? '工资部分到账' : '工资到账'),
+          },
+        })
+      } else {
         await tx.transaction.create({
           data: {
             userId: user.id,
             cycleId: plan.cycleId,
             type: TransactionType.INCOME,
-            amountCents: BigInt(deltaCents),
+            amountCents: BigInt(nextActual),
             categoryId: salaryCat?.id ?? null,
             accountId: defaultAccount.id,
             date: dateKeyToUtcDate(receivedDateStr),
             occurredAt: new Date(),
-            note: d.note || (d.status === 'PARTIAL' ? '工资部分到账' : '工资到账'),
+            note: d.note?.trim() || (nextStatus === 'PARTIAL' ? '工资部分到账' : '工资到账'),
           },
         })
       }
@@ -76,8 +143,9 @@ export async function POST(request: Request) {
       return tx.incomePlan.update({
         where: { id: plan.id },
         data: {
+          expectedAmountCents: BigInt(nextExpected),
           actualAmountCents: BigInt(nextActual),
-          status: d.status,
+          status: nextStatus,
           accountId: defaultAccount.id,
           receivedDate: nextActual > 0 ? dateKeyToUtcDate(receivedDateStr) : null,
           note: d.note || plan.note,
@@ -99,7 +167,7 @@ export async function POST(request: Request) {
       },
     })
   } catch (err) {
-    console.error('Confirm income error:', err)
-    return NextResponse.json({ error: '更新收入计划失败' }, { status: 500 })
+    console.error('Confirm/edit income error:', err)
+    return NextResponse.json({ error: '保存收入信息失败' }, { status: 500 })
   }
 }

@@ -59,6 +59,28 @@ try {
   const overviewAfterIncome = (await page.textContent('section[aria-label="财务总览"]')) ?? ''
   assert.match(overviewAfterIncome, /实际收入.*¥5,000\.00/, `确认后实际收入应为 ¥5,000.00: ${overviewAfterIncome}`)
 
+  // 2.5 验证可随时改写预计收入（改为 ¥6,500）与实际到账收入（改为 ¥6,200），再改回 ¥5,000
+  await page.locator('section[aria-label="财务总览"] button:has-text("修改")').first().click()
+  await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]')
+  await page.fill('input[aria-label="预计收入金额"]', '6500')
+  await page.fill('input[aria-label="实际到账金额"]', '6200')
+  await page.click('div[role="dialog"] button:has-text("确认到账")')
+  await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]', { state: 'detached' })
+  await page.waitForTimeout(400)
+  const overviewEdited = (await page.textContent('section[aria-label="财务总览"]')) ?? ''
+  assert.match(overviewEdited, /¥6,500\.00/, `改写后预计收入应为 ¥6,500.00: ${overviewEdited}`)
+  assert.match(overviewEdited, /¥6,200\.00/, `改写后实际收入应为 ¥6,200.00: ${overviewEdited}`)
+  assert.match(overviewEdited, /部分到账/, `实际小于预计应标记为部分到账: ${overviewEdited}`)
+
+  // 恢复回 ¥5,000 以便后续验证标准预算流程
+  await page.locator('section[aria-label="财务总览"] button:has-text("修改")').first().click()
+  await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]')
+  await page.fill('input[aria-label="预计收入金额"]', '5000')
+  await page.fill('input[aria-label="实际到账金额"]', '5000')
+  await page.click('div[role="dialog"] button:has-text("确认到账")')
+  await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]', { state: 'detached' })
+  await page.waitForTimeout(400)
+
   // 3. 快速记一笔攀岩支出 ¥120
   await page.click('button:has-text("新增支出")')
   await page.waitForSelector('div[role="dialog"][aria-label="快速记账"]')

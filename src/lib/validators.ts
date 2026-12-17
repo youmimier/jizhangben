@@ -29,10 +29,12 @@ export const updateTransactionSchema = createTransactionSchema.partial()
 
 export const confirmIncomeSchema = z.object({
   cycleId: z.string().uuid(),
+  expectedAmountCents: z.number().int().nonnegative().optional(),
   actualAmountCents: z.number().int().nonnegative(),
   receivedDate: dateKeySchema.optional(),
   accountId: z.string().uuid().optional(),
-  status: z.enum(['PENDING', 'PARTIAL', 'RECEIVED', 'CANCELLED']),
+  status: z.enum(['PENDING', 'PARTIAL', 'RECEIVED', 'CANCELLED']).optional(),
+  applyAsDefault: z.boolean().optional().default(false),
   note: z.string().max(120).optional().default(''),
 })
 

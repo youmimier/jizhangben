@@ -34,9 +34,11 @@ export default function DashboardPage() {
   const showToast = usePocketStore((s) => s.showToast)
 
   const [incomeModalOpen, setIncomeModalOpen] = useState(false)
+  const [expectedIncomeInput, setExpectedIncomeInput] = useState('5000.00')
   const [incomeAmount, setIncomeAmount] = useState('5000.00')
   const [incomeAccountId, setIncomeAccountId] = useState('')
   const [incomeDate, setIncomeDate] = useState(dayjs().format('YYYY-MM-DD'))
+  const [applyDefaultIncome, setApplyDefaultIncome] = useState(false)
   const [incomeBusy, setIncomeBusy] = useState(false)
 
   const queryUrl = `/api/dashboard?month=${encodeURIComponent(calendarMonth)}${
@@ -52,56 +54,58 @@ export default function DashboardPage() {
     (t) => t.date === selectedDate,
   )
 
-  function openConfirmIncome() {
+  function openEditIncome(mode: 'confirm' | 'edit-expected' | 'edit-actual' = 'confirm') {
     if (!data?.incomePlan) return
-    setIncomeAmount(
-      centsToYuanString(
-        data.incomePlan.actualAmountCents > 0
-          ? data.incomePlan.actualAmountCents
-          : data.incomePlan.expectedAmountCents,
-      ),
-    )
+    setExpectedIncomeInput(centsToYuanString(data.incomePlan.expectedAmountCents))
+    if (mode === 'confirm' && data.incomePlan.actualAmountCents === 0) {
+      setIncomeAmount(centsToYuanString(data.incomePlan.expectedAmountCents))
+    } else {
+      setIncomeAmount(centsToYuanString(data.incomePlan.actualAmountCents))
+    }
     setIncomeAccountId(
       data.incomePlan.accountId ||
         data.accounts.find((a) => a.isDefault)?.id ||
         data.accounts[0]?.id ||
         '',
     )
-    setIncomeDate(dayjs().format('YYYY-MM-DD'))
+    setIncomeDate(data.incomePlan.receivedDate || dayjs().format('YYYY-MM-DD'))
+    setApplyDefaultIncome(false)
     setIncomeModalOpen(true)
   }
 
   async function submitConfirmIncome(e: React.FormEvent) {
     e.preventDefault()
     if (!data?.cycle) return
-    const cents = yuanToCents(incomeAmount)
-    if (cents <= 0) {
-      showToast('请输入实际到账金额', 'error')
+    const expectedCents = yuanToCents(expectedIncomeInput)
+    const actualCents = yuanToCents(incomeAmount)
+    if (expectedCents < 0 || actualCents < 0) {
+      showToast('金额不能为负数', 'error')
       return
     }
     setIncomeBusy(true)
     try {
-      const expected = data.incomePlan?.expectedAmountCents ?? data.cycle.plannedIncomeCents
-      const status = cents >= expected ? 'RECEIVED' : 'PARTIAL'
       await apiFetch('/api/income-plans/confirm', {
         method: 'POST',
         body: JSON.stringify({
           cycleId: data.cycle.id,
-          actualAmountCents: cents,
+          expectedAmountCents: expectedCents,
+          actualAmountCents: actualCents,
           receivedDate: incomeDate,
           accountId: incomeAccountId || undefined,
-          status,
+          applyAsDefault: applyDefaultIncome,
         }),
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard-meta'] }),
         queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+        queryClient.invalidateQueries({ queryKey: ['settings'] }),
       ])
       setIncomeModalOpen(false)
-      showToast('工资到账已确认，实际收入与账户余额已更新')
+      showToast('本周期收入已更新，预算与余额已重新计算')
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : '确认收入失败', 'error')
+      showToast(err instanceof ApiError ? err.message : '保存收入失败', 'error')
     } finally {
       setIncomeBusy(false)
     }
@@ -123,13 +127,22 @@ export default function DashboardPage() {
           {/* 第二层：精简紧凑的 6 项财务总览条（不挤压大日历主视觉） */}
           <section aria-label="财务总览" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="text-xs text-zinc-500">预计收入</span>
-                {data.incomePlan && (
-                  <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                    {INCOME_STATUS_TEXT[data.incomePlan.status]}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {data.incomePlan && (
+                    <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                      {INCOME_STATUS_TEXT[data.incomePlan.status]}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openEditIncome('edit-expected')}
+                    className="text-[11px] font-medium text-zinc-500 hover:text-zinc-950 hover:underline dark:hover:text-white"
+                  >
+                    修改
+                  </button>
+                </div>
               </div>
               <p className="mt-1.5 text-lg font-bold text-zinc-950 tabular-nums dark:text-white">
                 {formatCNY(data.summary.plannedIncomeCents)}
@@ -139,14 +152,16 @@ export default function DashboardPage() {
             <div className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-center justify-between">
                 <span className="text-xs text-zinc-500">实际收入</span>
-                {data.incomePlan && data.incomePlan.status !== 'RECEIVED' && (
+                {data.incomePlan && (
                   <button
                     type="button"
-                    onClick={openConfirmIncome}
+                    onClick={() =>
+                      openEditIncome(data.incomePlan?.status === 'RECEIVED' ? 'edit-actual' : 'confirm')
+                    }
                     className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
                   >
                     <CheckCircle2 className="h-3 w-3" />
-                    确认到账
+                    {data.incomePlan.status === 'RECEIVED' ? '修改' : '确认到账'}
                   </button>
                 )}
               </div>
@@ -337,7 +352,7 @@ export default function DashboardPage() {
             onClose={() => setDayDrawerOpen(false)}
           />
 
-          {/* 工资确认到账弹窗 */}
+          {/* 改写预计收入 / 确认实际到账弹窗 */}
           {incomeModalOpen && (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
@@ -349,16 +364,30 @@ export default function DashboardPage() {
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-zinc-900"
               >
-                <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">确认工资到账</h3>
+                <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">编辑本周期收入</h3>
                 <p className="mt-1 text-xs text-zinc-500">
-                  计划收入 {formatCNY(data.incomePlan?.expectedAmountCents ?? 500000)}，确认后将以实际到账金额计入收入和账户余额。
+                  可随时修改本周期预计收入与实际到账金额（填 0 表示待到账），确认后实时重算预算与账户余额。
                 </p>
                 <form onSubmit={submitConfirmIncome} className="mt-4 space-y-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-500">实际到账金额 (CNY)</label>
+                    <label className="mb-1 block text-xs font-medium text-zinc-500">本周期预计收入 (CNY)</label>
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
+                      aria-label="预计收入金额"
+                      value={expectedIncomeInput}
+                      onChange={(e) => setExpectedIncomeInput(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-500">实际到账收入 (CNY)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="实际到账金额"
                       value={incomeAmount}
                       onChange={(e) => setIncomeAmount(e.target.value)}
                       className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-950"
@@ -387,6 +416,15 @@ export default function DashboardPage() {
                       className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
                     />
                   </div>
+                  <label className="flex items-center gap-2 pt-1 text-xs text-zinc-600 dark:text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={applyDefaultIncome}
+                      onChange={(e) => setApplyDefaultIncome(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300 accent-zinc-950"
+                    />
+                    同时将此预计收入设为以后周期的默认值
+                  </label>
                   <div className="flex gap-2 pt-2">
                     <button
                       type="button"
@@ -400,7 +438,7 @@ export default function DashboardPage() {
                       disabled={incomeBusy}
                       className="flex-1 rounded-xl bg-zinc-950 py-2.5 text-sm font-semibold text-white dark:bg-white dark:text-zinc-950"
                     >
-                      {incomeBusy ? '确认中…' : '确认到账'}
+                      {incomeBusy ? '保存中…' : '确认到账'}
                     </button>
                   </div>
                 </form>

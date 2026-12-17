@@ -62,11 +62,13 @@ export default function BudgetsPage() {
   const [depositDate, setDepositDate] = useState(dayjs().format('YYYY-MM-DD'))
   const [depositNote, setDepositNote] = useState('')
 
-  // 工资到账确认弹窗
+  // 工资到账确认与改写弹窗
   const [incomeModal, setIncomeModal] = useState(false)
+  const [expectedIncomeInput, setExpectedIncomeInput] = useState('5000.00')
   const [incomeAmount, setIncomeAmount] = useState('5000.00')
   const [incomeAccountId, setIncomeAccountId] = useState('')
   const [incomeDate, setIncomeDate] = useState(dayjs().format('YYYY-MM-DD'))
+  const [applyDefaultIncome, setApplyDefaultIncome] = useState(false)
 
   const [busy, setBusy] = useState(false)
 
@@ -210,24 +212,26 @@ export default function BudgetsPage() {
   async function submitConfirmIncome(e: React.FormEvent) {
     e.preventDefault()
     if (!data?.cycle) return
-    const cents = yuanToCents(incomeAmount)
-    if (cents <= 0) return
+    const expectedCents = yuanToCents(expectedIncomeInput)
+    const actualCents = yuanToCents(incomeAmount)
+    if (expectedCents < 0 || actualCents < 0) return
     setBusy(true)
     try {
-      const expected = data.incomePlan?.expectedAmountCents ?? data.cycle.plannedIncomeCents
       await apiFetch('/api/income-plans/confirm', {
         method: 'POST',
         body: JSON.stringify({
           cycleId: data.cycle.id,
-          actualAmountCents: cents,
+          expectedAmountCents: expectedCents,
+          actualAmountCents: actualCents,
           receivedDate: incomeDate,
           accountId: incomeAccountId || undefined,
-          status: cents >= expected ? 'RECEIVED' : 'PARTIAL',
+          applyAsDefault: applyDefaultIncome,
         }),
       })
       await invalidateAll()
+      await queryClient.invalidateQueries({ queryKey: ['settings'] })
       setIncomeModal(false)
-      showToast('实际工资到账已确认')
+      showToast('本周期收入已保存')
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '操作失败', 'error')
     } finally {
@@ -284,20 +288,25 @@ export default function BudgetsPage() {
                 </div>
               </div>
 
-              {data.incomePlan.status !== 'RECEIVED' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIncomeAmount(centsToYuanString(data.incomePlan!.expectedAmountCents))
-                    setIncomeAccountId(data.accounts.find((a) => a.isDefault)?.id || '')
-                    setIncomeDate(dayjs().format('YYYY-MM-DD'))
-                    setIncomeModal(true)
-                  }}
-                  className="rounded-full bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
-                >
-                  确认实际到账
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const plan = data.incomePlan!
+                  setExpectedIncomeInput(centsToYuanString(plan.expectedAmountCents))
+                  setIncomeAmount(
+                    centsToYuanString(
+                      plan.actualAmountCents > 0 ? plan.actualAmountCents : plan.expectedAmountCents,
+                    ),
+                  )
+                  setIncomeAccountId(plan.accountId || data.accounts.find((a) => a.isDefault)?.id || '')
+                  setIncomeDate(plan.receivedDate || dayjs().format('YYYY-MM-DD'))
+                  setApplyDefaultIncome(false)
+                  setIncomeModal(true)
+                }}
+                className="rounded-full bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+              >
+                {data.incomePlan.status === 'RECEIVED' ? '修改收入' : '编辑 / 确认到账'}
+              </button>
             </section>
           )}
 
@@ -737,7 +746,7 @@ export default function BudgetsPage() {
             </div>
           )}
 
-          {/* 工资确认弹窗 */}
+          {/* 收入编辑 / 确认弹窗 */}
           {incomeModal && (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
@@ -749,13 +758,28 @@ export default function BudgetsPage() {
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-zinc-900"
               >
-                <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">确认工资到账</h3>
+                <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">编辑本周期收入</h3>
+                <p className="mt-1 text-xs text-zinc-500">
+                  可随时修改预计收入与实际到账金额（填 0 则恢复为待到账）。
+                </p>
                 <form onSubmit={submitConfirmIncome} className="mt-4 space-y-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-500">实际到账金额 (CNY)</label>
+                    <label className="mb-1 block text-xs font-medium text-zinc-500">本周期预计收入 (CNY)</label>
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
+                      value={expectedIncomeInput}
+                      onChange={(e) => setExpectedIncomeInput(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-500">实际到账收入 (CNY)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
                       value={incomeAmount}
                       onChange={(e) => setIncomeAmount(e.target.value)}
                       className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-950"
@@ -784,6 +808,15 @@ export default function BudgetsPage() {
                       className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
                     />
                   </div>
+                  <label className="flex items-center gap-2 pt-1 text-xs text-zinc-600 dark:text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={applyDefaultIncome}
+                      onChange={(e) => setApplyDefaultIncome(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300 accent-zinc-950"
+                    />
+                    同时设为未来周期默认月收入
+                  </label>
                   <div className="flex gap-2 pt-2">
                     <button
                       type="button"
@@ -797,7 +830,7 @@ export default function BudgetsPage() {
                       disabled={busy}
                       className="flex-1 rounded-xl bg-zinc-950 py-2.5 text-sm font-semibold text-white dark:bg-white dark:text-zinc-950"
                     >
-                      确认到账
+                      保存
                     </button>
                   </div>
                 </form>
