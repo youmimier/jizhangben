@@ -1,14 +1,14 @@
 /**
  * Pocket 1.0 全栈端到端验收测试（真实 Next.js + 真实 PostgreSQL + Playwright Chromium）
  *
- * 严格覆盖 PRD 第 11 节全部验收标准：
- * 1. 注册新用户自动初始化 ¥5,000 收入计划、每月 5 日工资周期、7 项预设分类预算、固定账单与 ¥880 储蓄目标
- * 2. 工资未确认到账时实际收入为 ¥0.00，确认到账后计入实际收入与账户余额
- * 3. 快速记账（支出）后大日历实时显示当日支出总额（无消费日期不显示 ¥0），预算剩余实时扣减
- * 4. 点击日历日期打开当日账单抽屉，支持编辑、删除与退款冲正
- * 5. 预算页：调整本周期分类预算、确认支付固定账单（生成正式支出且防重）、实际存入储蓄（真实账户转账不计入消费）
- * 6. 账单页筛选搜索、分析页 4 大图表渲染、设置页数据导出（CSV/JSON）
- * 7. 桌面端与移动端视觉截图验收
+ * 覆盖 PRD 第 11 节全部验收标准 + 5 轮旗舰升级核心能力：
+ * 1. 注册自动初始化（¥5,000 预计收入、每月 5 日工资周期、7 分类预算、固定账单、¥880 储蓄目标）
+ * 2. 收入确认与随时改写（含预计/实际独立修改）
+ * 3. 快速记账支持 `+`/`-` 表达式（如 `100+20` = ¥120）与大日历实时热力更新（无消费不显示 ¥0）
+ * 4. 预算页：资金分配全景条、固定账单确认支付、多储蓄目标创建、实际存入储蓄
+ * 5. 账单页：实时筛选汇总条、按金额排行
+ * 6. 设置页：一键加载双周期演示数据 → 首页热力日历 & 分析页体检/图表截图 → 一键无痕清除演示数据
+ * 7. 深色模式桌面端 & 移动端视觉截图验收 + CSV 导出验证
  */
 import { chromium } from 'playwright-core'
 import os from 'node:os'
@@ -29,7 +29,7 @@ page.on('console', (msg) => {
 })
 
 try {
-  // 1. 注册新用户（自动初始化 PRD 默认参数）
+  // 1. 注册新用户
   const email = `pocket_${Date.now()}@example.com`
   await page.goto(`${baseUrl}/register`, { waitUntil: 'networkidle' })
   await page.fill('input[placeholder="怎么称呼你"]', 'Pocket体验官')
@@ -40,16 +40,15 @@ try {
   await page.waitForURL(`${baseUrl}/`, { timeout: 15000 })
   await page.waitForSelector('section[aria-label="月度消费大日历"]', { timeout: 15000 })
 
-  // 验证初始化数据：预计收入 ¥5,000.00，实际收入 ¥0.00，剩余预算 ¥4,120.00
+  // 验证初始化数据
   const overviewText = (await page.textContent('section[aria-label="财务总览"]')) ?? ''
   assert.match(overviewText, /¥5,000\.00/, `预计收入应为 ¥5,000.00: ${overviewText}`)
   assert.match(overviewText, /¥4,120\.00/, `初始剩余预算应为 ¥4,120.00: ${overviewText}`)
 
-  // 验证无消费日期绝不显示 ¥0
   const calTextBefore = (await page.textContent('section[aria-label="月度消费大日历"]')) ?? ''
   assert.equal(calTextBefore.includes('¥0'), false, '无消费日期不应显示 ¥0')
 
-  // 2. 确认工资实际到账 ¥5,000
+  // 2. 确认工资到账 + 改写验证
   await page.click('button:has-text("确认到账")')
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]')
   await page.click('div[role="dialog"] button:has-text("确认到账")')
@@ -59,7 +58,7 @@ try {
   const overviewAfterIncome = (await page.textContent('section[aria-label="财务总览"]')) ?? ''
   assert.match(overviewAfterIncome, /实际收入.*¥5,000\.00/, `确认后实际收入应为 ¥5,000.00: ${overviewAfterIncome}`)
 
-  // 2.5 验证可随时改写预计收入（改为 ¥6,500）与实际到账收入（改为 ¥6,200），再改回 ¥5,000
+  // 改写预计与实际收入再改回
   await page.locator('section[aria-label="财务总览"] button:has-text("修改")').first().click()
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]')
   await page.fill('input[aria-label="预计收入金额"]', '6500')
@@ -68,11 +67,10 @@ try {
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]', { state: 'detached' })
   await page.waitForTimeout(400)
   const overviewEdited = (await page.textContent('section[aria-label="财务总览"]')) ?? ''
-  assert.match(overviewEdited, /¥6,500\.00/, `改写后预计收入应为 ¥6,500.00: ${overviewEdited}`)
-  assert.match(overviewEdited, /¥6,200\.00/, `改写后实际收入应为 ¥6,200.00: ${overviewEdited}`)
-  assert.match(overviewEdited, /部分到账/, `实际小于预计应标记为部分到账: ${overviewEdited}`)
+  assert.match(overviewEdited, /¥6,500\.00/)
+  assert.match(overviewEdited, /¥6,200\.00/)
+  assert.match(overviewEdited, /部分到账/)
 
-  // 恢复回 ¥5,000 以便后续验证标准预算流程
   await page.locator('section[aria-label="财务总览"] button:has-text("修改")').first().click()
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]')
   await page.fill('input[aria-label="预计收入金额"]', '5000')
@@ -81,10 +79,11 @@ try {
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]', { state: 'detached' })
   await page.waitForTimeout(400)
 
-  // 3. 快速记一笔攀岩支出 ¥120
+  // 3. 快速记账（测试内联表达式 `95+25` = ¥120）
   await page.click('button:has-text("新增支出")')
   await page.waitForSelector('div[role="dialog"][aria-label="快速记账"]')
-  await page.fill('input[aria-label="金额"]', '120')
+  await page.fill('input[aria-label="金额"]', '95+25')
+  await page.waitForSelector('text== ¥120.00')
   await page.click('div[role="dialog"] button:has-text("攀岩")')
   await page.fill('input[aria-label="备注"]', '室内抱石门票')
   await page.click('button:has-text("确认记账")')
@@ -94,14 +93,11 @@ try {
   const calTextAfter = (await page.textContent('section[aria-label="月度消费大日历"]')) ?? ''
   assert.match(calTextAfter, /¥120/, `大日历应显示当日支出 ¥120: ${calTextAfter}`)
 
-  // 4. 点击预算页：确认支付房租 ¥1,000 + 实际存入储蓄 ¥500
+  // 4. 预算页：全景条 + 支付房租 + 新增储蓄目标 + 实际存入储蓄 ¥500
   await page.goto(`${baseUrl}/budgets`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="资金分配全景"]')
   await page.waitForSelector('section[aria-label="固定账单"]')
-  const billsText = (await page.textContent('section[aria-label="固定账单"]')) ?? ''
-  assert.match(billsText, /固定账单/, '应自动生成固定账单 ¥520')
-  assert.match(billsText, /房租/, '应自动生成房租 ¥1,000')
 
-  // 支付房租
   const rentRow = page.locator('section[aria-label="固定账单"] div:has(> div > span:text-is("房租"))').locator('..')
   await rentRow.locator('button:has-text("确认支付")').first().click()
   await page.waitForSelector('div[role="dialog"][aria-label="确认支付固定账单"]')
@@ -109,8 +105,16 @@ try {
   await page.waitForSelector('div[role="dialog"][aria-label="确认支付固定账单"]', { state: 'detached' })
   await page.waitForTimeout(400)
 
-  // 实际存入储蓄 ¥500
-  await page.click('button:has-text("确认存入一笔")')
+  // 新增自定义储蓄目标
+  await page.click('button:has-text("新增目标")')
+  await page.waitForSelector('div[role="dialog"][aria-label="新增储蓄目标"]')
+  await page.fill('div[role="dialog"] input[placeholder*="旅行基金"]', '川西旅行基金')
+  await page.click('div[role="dialog"] button:has-text("创建目标")')
+  await page.waitForSelector('div[role="dialog"][aria-label="新增储蓄目标"]', { state: 'detached' })
+  await page.waitForTimeout(300)
+
+  // 实际存入主目标 ¥500
+  await page.locator('section[aria-label="储蓄目标"] button:has-text("确认存入一笔")').first().click()
   await page.waitForSelector('div[role="dialog"][aria-label="存入储蓄目标"]')
   await page.fill('div[role="dialog"] input[type="number"]', '500')
   await page.click('div[role="dialog"] button:has-text("确认存入")')
@@ -118,52 +122,82 @@ try {
   await page.waitForTimeout(400)
 
   const savingsText = (await page.textContent('section[aria-label="储蓄目标"]')) ?? ''
-  assert.match(savingsText, /¥500\.00/, `实际储蓄应显示 ¥500.00: ${savingsText}`)
-  assert.match(savingsText, /¥380\.00/, `待储蓄应显示 ¥380.00: ${savingsText}`)
-
-  // 截图：预算页
+  assert.match(savingsText, /¥500\.00/)
+  assert.match(savingsText, /¥380\.00/)
+  assert.match(savingsText, /川西旅行基金/)
   await page.screenshot({ path: 'scripts/screenshots/pocket-budgets-desktop.png', fullPage: true })
 
-  // 5. 回到首页截图（含大日历真实支出 + 财务总览）
+  // 5. 设置页：一键加载双周期演示数据，体验饱满热力日历 & 旗舰分析图
+  await page.goto(`${baseUrl}/settings`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="数据概览与演示体验"]')
+  await page.click('button:has-text("一键加载演示数据")')
+  await page.waitForSelector('button:has-text("清除演示数据")', { timeout: 10000 })
+  await page.waitForTimeout(400)
+
+  // 首页（浅色，饱满热力大日历）
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
   await page.waitForSelector('section[aria-label="月度消费大日历"]')
+  await page.waitForTimeout(400)
   await page.screenshot({ path: 'scripts/screenshots/pocket-home-desktop.png', fullPage: true })
 
   // 点击今天打开当日抽屉
   const todayStr = new Date().toLocaleDateString('sv-SE')
-  const todayBtn = page.locator(`button[data-date="${todayStr}"]`)
-  if (await todayBtn.count()) {
-    await todayBtn.first().click()
+  const todayCell = page.locator(`[data-date="${todayStr}"]`)
+  if (await todayCell.count()) {
+    await todayCell.first().click()
     await page.waitForSelector('aside[role="dialog"]')
+    await page.waitForTimeout(300)
     await page.screenshot({ path: 'scripts/screenshots/pocket-day-drawer.png' })
     await page.click('button[aria-label="关闭抽屉"]')
   }
 
-  // 6. 检查账单页、分析页、设置页 + 数据导出接口
+  // 账单页：实时筛选汇总条 + 按金额排序
   await page.goto(`${baseUrl}/transactions`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="筛选结果汇总"]')
   await page.waitForSelector('text=室内抱石门票')
+  await page.click('button:has-text("按金额")')
+  await page.waitForSelector('text=大额账单排行')
+  await page.screenshot({ path: 'scripts/screenshots/pocket-transactions-desktop.png', fullPage: true })
 
+  // 分析页：周期体检 + 5 大图表（双周期真实饱满数据）
   await page.goto(`${baseUrl}/analytics`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="周期财务体检"]')
   await page.waitForSelector('text=每日消费趋势')
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(600)
   await page.screenshot({ path: 'scripts/screenshots/pocket-analytics-desktop.png', fullPage: true })
 
+  // 深色模式首页截图
   await page.goto(`${baseUrl}/settings`, { waitUntil: 'networkidle' })
-  await page.waitForSelector('text=固定账单模板')
+  await page.click('button:has-text("深色")')
+  await page.waitForTimeout(300)
+  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="月度消费大日历"]')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: 'scripts/screenshots/pocket-home-dark.png', fullPage: true })
 
-  // 验证导出接口返回合法 CSV 与 JSON
+  // 移动端首页截图（切回浅色更直观）
+  await page.goto(`${baseUrl}/settings`, { waitUntil: 'networkidle' })
+  await page.click('button:has-text("浅色")')
+  await page.waitForTimeout(200)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('section[aria-label="月度消费大日历"]')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'scripts/screenshots/pocket-home-mobile.png', fullPage: true })
+
+  // 切回桌面端：验证清除演示数据不伤害用户真实记录 + CSV 导出
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(`${baseUrl}/settings`, { waitUntil: 'networkidle' })
+  await page.click('button:has-text("清除演示数据")')
+  await page.waitForSelector('button:has-text("清除演示数据")', { state: 'detached', timeout: 10000 })
+
   const csvRes = await page.evaluate(async () => {
     const r = await fetch('/api/export?format=transactions-csv')
     return { status: r.status, text: await r.text() }
   })
   assert.equal(csvRes.status, 200)
   assert.match(csvRes.text, /室内抱石门票/)
-
-  // 7. 移动端首页截图
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
-  await page.waitForSelector('section[aria-label="月度消费大日历"]')
-  await page.screenshot({ path: 'scripts/screenshots/pocket-home-mobile.png', fullPage: true })
+  assert.equal(csvRes.text.includes('[演示]'), false, '清除演示数据后不应残留演示记录')
 } catch (err) {
   await page.screenshot({ path: 'scripts/screenshots/pocket-failure.png', fullPage: true }).catch(() => {})
   console.error('POCKET E2E FAILED:', err)

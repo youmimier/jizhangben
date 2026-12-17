@@ -71,6 +71,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [dashQuery.data?.cycle, activeCycleId, setActiveCycleId])
 
+  // 全局键盘快捷键：按 N 键任意页面秒开快速记账
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault()
+        openQuickRecord({ type: 'EXPENSE' })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openQuickRecord])
+
   async function shiftActiveCycle(delta: number) {
     const curId = activeCycleId || dashQuery.data?.cycle?.id
     if (!curId) return

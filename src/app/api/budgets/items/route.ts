@@ -26,20 +26,31 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: '周期或分类不存在' }, { status: 404 })
     }
 
-    const item = await prisma.budgetItem.upsert({
-      where: {
-        cycleId_categoryId: {
+    const item = await prisma.$transaction(async (tx) => {
+      const upserted = await tx.budgetItem.upsert({
+        where: {
+          cycleId_categoryId: {
+            cycleId: d.cycleId,
+            categoryId: d.categoryId,
+          },
+        },
+        update: { plannedAmountCents: BigInt(d.plannedAmountCents) },
+        create: {
+          userId: user.id,
           cycleId: d.cycleId,
           categoryId: d.categoryId,
+          plannedAmountCents: BigInt(d.plannedAmountCents),
         },
-      },
-      update: { plannedAmountCents: BigInt(d.plannedAmountCents) },
-      create: {
-        userId: user.id,
-        cycleId: d.cycleId,
-        categoryId: d.categoryId,
-        plannedAmountCents: BigInt(d.plannedAmountCents),
-      },
+      })
+
+      if (d.applyAsDefault) {
+        await tx.category.update({
+          where: { id: d.categoryId },
+          data: { defaultBudgetCents: BigInt(d.plannedAmountCents) },
+        })
+      }
+
+      return upserted
     })
 
     return NextResponse.json({

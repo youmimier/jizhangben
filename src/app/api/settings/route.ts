@@ -8,7 +8,16 @@ export async function GET() {
   const { user, response } = await requireAuthUser()
   if (!user) return response
 
-  const [settings, accounts, categories, recurringBills] = await Promise.all([
+  const [
+    settings,
+    accounts,
+    categories,
+    recurringBills,
+    transactionCount,
+    cycleCount,
+    savingsRecordCount,
+    demoTxCount,
+  ] = await Promise.all([
     prisma.userSetting.findUnique({ where: { userId: user.id } }),
     prisma.account.findMany({
       where: { userId: user.id },
@@ -23,10 +32,22 @@ export async function GET() {
       include: { category: true, account: true },
       orderBy: { dueDay: 'asc' },
     }),
+    prisma.transaction.count({ where: { userId: user.id } }),
+    prisma.budgetCycle.count({ where: { userId: user.id } }),
+    prisma.savingsRecord.count({ where: { userId: user.id } }),
+    prisma.transaction.count({
+      where: { userId: user.id, note: { startsWith: '[演示]' } },
+    }),
   ])
 
   return NextResponse.json({
     user,
+    stats: {
+      transactionCount,
+      cycleCount,
+      savingsRecordCount,
+      demoCount: demoTxCount,
+    },
     settings: settings
       ? {
           salaryDay: settings.salaryDay,

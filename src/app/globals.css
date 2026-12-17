@@ -4,16 +4,16 @@
 
 @layer base {
   :root {
-    --pocket-bg: #f5f6f8;
+    --pocket-bg: #f4f5f7;
     --pocket-surface: #ffffff;
-    --pocket-text: #111318;
+    --pocket-text: #0f172a;
     --pocket-muted: #64748b;
     --pocket-border: rgba(15, 23, 42, 0.08);
   }
 
   .dark {
-    --pocket-bg: #0b0d11;
-    --pocket-surface: #14171f;
+    --pocket-bg: #090a0d;
+    --pocket-surface: #13151b;
     --pocket-text: #f8fafc;
     --pocket-muted: #94a3b8;
     --pocket-border: rgba(255, 255, 255, 0.09);
@@ -23,7 +23,7 @@
   body {
     background-color: var(--pocket-bg);
     color: var(--pocket-text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -31,4 +31,47 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes pocketFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pocketSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pocketSlideRight {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-fade-in {
+  animation: pocketFadeIn 160ms ease-out both;
+}
+
+.animate-slide-up {
+  animation: pocketSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-right {
+  animation: pocketSlideRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

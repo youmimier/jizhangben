@@ -42,6 +42,24 @@ export const updateBudgetItemSchema = z.object({
   cycleId: z.string().uuid(),
   categoryId: z.string().uuid(),
   plannedAmountCents: z.number().int().nonnegative('预算金额不能为负'),
+  applyAsDefault: z.boolean().optional().default(false),
+})
+
+export const updateCycleSchema = z.object({
+  plannedSavingsCents: z.number().int().nonnegative('计划储蓄不能为负').optional(),
+  applyAsDefault: z.boolean().optional().default(false),
+  action: z.enum(['sync-bills']).optional(),
+})
+
+export const createSavingsGoalSchema = z.object({
+  name: z.string().trim().min(1, '请输入目标名称').max(40),
+  targetPerCycleCents: z.number().int().nonnegative('每周期目标不能为负'),
+  targetTotalCents: z.number().int().positive().nullable().optional(),
+  savingsAccountId: z.string().uuid().nullable().optional(),
+})
+
+export const updateSavingsGoalSchema = createSavingsGoalSchema.partial().extend({
+  isActive: z.boolean().optional(),
 })
 
 export const payBillInstanceSchema = z.object({
