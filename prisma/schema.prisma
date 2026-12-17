@@ -1,0 +1,335 @@
+// Pocket 1.0 — PostgreSQL 数据库 Schema（严格遵循 PRD 第 08 节）
+// 12 张核心业务表：users, user_settings, accounts, categories, budget_cycles,
+// income_plans, transactions, budget_items, recurring_bills, bill_instances,
+// savings_goals, savings_records
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountType {
+  CASH
+  BANK
+  EWALLET
+  CREDIT
+  SAVINGS
+}
+
+enum CategoryType {
+  EXPENSE
+  INCOME
+}
+
+enum CategoryGroup {
+  FIXED
+  FLEXIBLE
+  GENERAL
+  HOBBY
+  INCOME
+}
+
+enum IncomePlanStatus {
+  PENDING
+  PARTIAL
+  RECEIVED
+  CANCELLED
+}
+
+enum TransactionType {
+  EXPENSE
+  INCOME
+  TRANSFER
+  REFUND
+  SAVINGS_TRANSFER
+}
+
+enum BillInstanceStatus {
+  PENDING
+  PAID
+  SKIPPED
+  CANCELLED
+  OVERDUE
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  settings       UserSetting?
+  accounts       Account[]
+  categories     Category[]
+  budgetCycles   BudgetCycle[]
+  incomePlans    IncomePlan[]
+  transactions   Transaction[]
+  budgetItems    BudgetItem[]
+  recurringBills RecurringBill[]
+  billInstances  BillInstance[]
+  savingsGoals   SavingsGoal[]
+  savingsRecords SavingsRecord[]
+
+  @@map("users")
+}
+
+model UserSetting {
+  id                         String   @id @default(uuid()) @db.Uuid
+  userId                     String   @unique @map("user_id") @db.Uuid
+  salaryDay                  Int      @default(5) @map("salary_day")
+  expectedMonthlyIncomeCents BigInt   @default(500000) @map("expected_monthly_income_cents")
+  plannedSavingsCents        BigInt   @default(88000) @map("planned_savings_cents")
+  currency                   String   @default("CNY")
+  theme                      String   @default("light")
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model Account {
+  id                  String      @id @default(uuid()) @db.Uuid
+  userId              String      @map("user_id") @db.Uuid
+  name                String
+  type                AccountType @default(BANK)
+  initialBalanceCents BigInt      @default(0) @map("initial_balance_cents")
+  color               String      @default("#18181b")
+  isDefault           Boolean     @default(false) @map("is_default")
+  isSavings           Boolean     @default(false) @map("is_savings")
+  isActive            Boolean     @default(true) @map("is_active")
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions     Transaction[]   @relation("TxAccount")
+  toTransactions   Transaction[]   @relation("TxToAccount")
+  incomePlans      IncomePlan[]
+  recurringBills   RecurringBill[]
+  savingsGoals     SavingsGoal[]
+  savingsFrom      SavingsRecord[] @relation("SavingsFromAccount")
+  savingsTo        SavingsRecord[] @relation("SavingsToAccount")
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Category {
+  id                 String        @id @default(uuid()) @db.Uuid
+  userId             String        @map("user_id") @db.Uuid
+  name               String
+  type               CategoryType
+  group              CategoryGroup @default(FLEXIBLE)
+  icon               String        @default("tag")
+  color              String        @default("#52525b")
+  defaultBudgetCents BigInt        @default(0) @map("default_budget_cents")
+  sortOrder          Int           @default(0) @map("sort_order")
+  isActive           Boolean       @default(true) @map("is_active")
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  budgetItems    BudgetItem[]
+  recurringBills RecurringBill[]
+  billInstances  BillInstance[]
+
+  @@index([userId, type])
+  @@map("categories")
+}
+
+model BudgetCycle {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  label               String
+  startDate           DateTime @map("start_date") @db.Date
+  endDate             DateTime @map("end_date") @db.Date
+  salaryDay           Int      @default(5) @map("salary_day")
+  plannedIncomeCents  BigInt   @default(500000) @map("planned_income_cents")
+  plannedSavingsCents BigInt   @default(88000) @map("planned_savings_cents")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  incomePlan     IncomePlan?
+  transactions   Transaction[]
+  budgetItems    BudgetItem[]
+  billInstances  BillInstance[]
+  savingsRecords SavingsRecord[]
+
+  @@unique([userId, startDate])
+  @@index([userId, startDate, endDate])
+  @@map("budget_cycles")
+}
+
+model IncomePlan {
+  id                  String           @id @default(uuid()) @db.Uuid
+  userId              String           @map("user_id") @db.Uuid
+  cycleId             String           @unique @map("cycle_id") @db.Uuid
+  expectedAmountCents BigInt           @default(500000) @map("expected_amount_cents")
+  actualAmountCents   BigInt           @default(0) @map("actual_amount_cents")
+  expectedDate        DateTime         @map("expected_date") @db.Date
+  receivedDate        DateTime?        @map("received_date") @db.Date
+  accountId           String?          @map("account_id") @db.Uuid
+  status              IncomePlanStatus @default(PENDING)
+  note                String           @default("")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle   BudgetCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  account Account?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, cycleId])
+  @@map("income_plans")
+}
+
+model Transaction {
+  id              String          @id @default(uuid()) @db.Uuid
+  userId          String          @map("user_id") @db.Uuid
+  cycleId         String          @map("cycle_id") @db.Uuid
+  type            TransactionType
+  amountCents     BigInt          @map("amount_cents")
+  categoryId      String?         @map("category_id") @db.Uuid
+  accountId       String          @map("account_id") @db.Uuid
+  toAccountId     String?         @map("to_account_id") @db.Uuid
+  date            DateTime        @db.Date
+  occurredAt      DateTime        @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  note            String          @default("")
+  refundOfId      String?         @map("refund_of_id") @db.Uuid
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle         BudgetCycle    @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  category      Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  account       Account        @relation("TxAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount     Account?       @relation("TxToAccount", fields: [toAccountId], references: [id], onDelete: SetNull)
+  refundOf      Transaction?   @relation("TxRefund", fields: [refundOfId], references: [id], onDelete: SetNull)
+  refunds       Transaction[]  @relation("TxRefund")
+  billInstance  BillInstance?
+  savingsRecord SavingsRecord?
+
+  @@index([userId, date])
+  @@index([userId, cycleId])
+  @@index([userId, categoryId])
+  @@map("transactions")
+}
+
+model BudgetItem {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  cycleId            String   @map("cycle_id") @db.Uuid
+  categoryId         String   @map("category_id") @db.Uuid
+  plannedAmountCents BigInt   @map("planned_amount_cents")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle    BudgetCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  category Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([cycleId, categoryId])
+  @@index([userId, cycleId])
+  @@map("budget_items")
+}
+
+model RecurringBill {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  name        String
+  categoryId  String   @map("category_id") @db.Uuid
+  accountId   String?  @map("account_id") @db.Uuid
+  amountCents BigInt   @map("amount_cents")
+  dueDay      Int      @default(10) @map("due_day")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  account   Account?       @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  instances BillInstance[]
+
+  @@index([userId, isActive])
+  @@map("recurring_bills")
+}
+
+model BillInstance {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @map("user_id") @db.Uuid
+  cycleId            String             @map("cycle_id") @db.Uuid
+  recurringBillId    String             @map("recurring_bill_id") @db.Uuid
+  name               String
+  categoryId         String             @map("category_id") @db.Uuid
+  plannedAmountCents BigInt             @map("planned_amount_cents")
+  actualAmountCents  BigInt?            @map("actual_amount_cents")
+  dueDate            DateTime           @map("due_date") @db.Date
+  paidDate           DateTime?          @map("paid_date") @db.Date
+  status             BillInstanceStatus @default(PENDING)
+  transactionId      String?            @unique @map("transaction_id") @db.Uuid
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle         BudgetCycle   @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  recurringBill RecurringBill @relation(fields: [recurringBillId], references: [id], onDelete: Cascade)
+  category      Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  transaction   Transaction?  @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([cycleId, recurringBillId])
+  @@index([userId, cycleId])
+  @@map("bill_instances")
+}
+
+model SavingsGoal {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  name                String
+  targetPerCycleCents BigInt   @default(88000) @map("target_per_cycle_cents")
+  targetTotalCents    BigInt?  @map("target_total_cents")
+  savingsAccountId    String?  @map("savings_account_id") @db.Uuid
+  isDefault           Boolean  @default(false) @map("is_default")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savingsAccount Account?        @relation(fields: [savingsAccountId], references: [id], onDelete: SetNull)
+  records        SavingsRecord[]
+
+  @@index([userId])
+  @@map("savings_goals")
+}
+
+model SavingsRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  cycleId       String   @map("cycle_id") @db.Uuid
+  goalId        String   @map("goal_id") @db.Uuid
+  fromAccountId String   @map("from_account_id") @db.Uuid
+  toAccountId   String   @map("to_account_id") @db.Uuid
+  amountCents   BigInt   @map("amount_cents")
+  date          DateTime @db.Date
+  note          String   @default("")
+  transactionId String?  @unique @map("transaction_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle       BudgetCycle  @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  goal        SavingsGoal  @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  fromAccount Account      @relation("SavingsFromAccount", fields: [fromAccountId], references: [id], onDelete: Restrict)
+  toAccount   Account      @relation("SavingsToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, cycleId])
+  @@index([userId, goalId])
+  @@map("savings_records")
+}

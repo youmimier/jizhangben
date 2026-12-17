@@ -1,6 +1,0 @@
-# Cloudflare Pages 配置
-# 部署：npm run deploy（首次需要 npx wrangler login）
-# 线上地址：https://main.money-flow-adj-ct3.pages.dev
-name = "money-flow-adj-ct3"
-pages_build_output_dir = "dist"
-compatibility_date = "2026-11-01"

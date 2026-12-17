@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --pocket-bg: #f5f6f8;
+    --pocket-surface: #ffffff;
+    --pocket-text: #111318;
+    --pocket-muted: #64748b;
+    --pocket-border: rgba(15, 23, 42, 0.08);
+  }
+
+  .dark {
+    --pocket-bg: #0b0d11;
+    --pocket-surface: #14171f;
+    --pocket-text: #f8fafc;
+    --pocket-muted: #94a3b8;
+    --pocket-border: rgba(255, 255, 255, 0.09);
+  }
+
+  html,
+  body {
+    background-color: var(--pocket-bg);
+    color: var(--pocket-text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
