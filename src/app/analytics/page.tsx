@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import dayjs from 'dayjs'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bar,
@@ -129,6 +130,42 @@ export default function AnalyticsPage() {
       }
     }
 
+    // 周一至周日消费节奏聚合（揭示工作日 vs 周末消费习惯）
+    const weekdayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+    const weekdayTotals = [0, 0, 0, 0, 0, 0, 0]
+    for (const d of data.dailyTrend) {
+      if (d.expenseCents <= 0) continue
+      const idx = (dayjs(d.date).day() + 6) % 7
+      weekdayTotals[idx] += d.expenseCents
+    }
+    const weekdayData = weekdayNames.map((label, idx) => ({
+      label,
+      isWeekend: idx >= 5,
+      cents: weekdayTotals[idx],
+      yuan: Number((weekdayTotals[idx] / 100).toFixed(2)),
+    }))
+    const weekendCents = weekdayTotals[5] + weekdayTotals[6]
+    const weekendSharePct =
+      data.summary.actualExpenseCents > 0
+        ? Math.round((weekendCents / data.summary.actualExpenseCents) * 100)
+        : 0
+
+    // 资金流向汇总（固定支出 / 弹性与兴趣支出 / 实际储蓄 / 剩余现金）
+    const fixedSpentCents = data.summary.categoryProgress
+      .filter((c) => c.categoryGroup === 'FIXED')
+      .reduce((s, c) => s + c.actualSpentCents, 0)
+    const flexSpentCents = Math.max(0, data.summary.actualExpenseCents - fixedSpentCents)
+    const actualSavedCents = data.summary.actualSavingsCents
+    const inflowBase = Math.max(
+      data.summary.actualIncomeCents,
+      fixedSpentCents + flexSpentCents + actualSavedCents,
+      1,
+    )
+    const remainingCashCents = Math.max(
+      0,
+      data.summary.actualIncomeCents - fixedSpentCents - flexSpentCents - actualSavedCents,
+    )
+
     return {
       activeDayCount,
       avgActiveSpendCents,
@@ -143,6 +180,15 @@ export default function AnalyticsPage() {
       paceTone,
       hasEnoughData,
       reviewBullets: reviewBullets.slice(0, 5),
+      weekdayData,
+      weekendSharePct,
+      cashflow: {
+        inflowBase,
+        fixedSpentCents,
+        flexSpentCents,
+        actualSavedCents,
+        remainingCashCents,
+      },
     }
   }, [data])
 
@@ -593,6 +639,124 @@ export default function AnalyticsPage() {
                       </div>
                     )
                   })}
+                </div>
+              </section>
+            </div>
+
+            {/* 周期资金流向条 + 周一至周日消费节奏 */}
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section aria-label="周期资金流向" className="pocket-card-lg flex flex-col justify-between p-5 shadow-xs">
+                <div>
+                  <h2 className="mb-1 text-base font-semibold text-[var(--pocket-text)]">本周期资金流向</h2>
+                  <p className="mb-4 text-xs text-[var(--pocket-muted)]">
+                    基于实际到账收入与真实流水的去向拆解（固定开支 / 弹性消费 / 储蓄沉淀 / 留存现金）
+                  </p>
+
+                  <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[var(--pocket-subtle)]">
+                    {insights.cashflow.fixedSpentCents > 0 && (
+                      <div
+                        className="h-full bg-[#183B2D] dark:bg-[#2F9B72]"
+                        style={{
+                          width: `${(insights.cashflow.fixedSpentCents / insights.cashflow.inflowBase) * 100}%`,
+                        }}
+                      />
+                    )}
+                    {insights.cashflow.flexSpentCents > 0 && (
+                      <div
+                        className="h-full bg-[#D8A64C]"
+                        style={{
+                          width: `${(insights.cashflow.flexSpentCents / insights.cashflow.inflowBase) * 100}%`,
+                        }}
+                      />
+                    )}
+                    {insights.cashflow.actualSavedCents > 0 && (
+                      <div
+                        className="h-full bg-[#5D96D2]"
+                        style={{
+                          width: `${(insights.cashflow.actualSavedCents / insights.cashflow.inflowBase) * 100}%`,
+                        }}
+                      />
+                    )}
+                    {insights.cashflow.remainingCashCents > 0 && (
+                      <div
+                        className="h-full bg-[#2F9B72]/35"
+                        style={{
+                          width: `${(insights.cashflow.remainingCashCents / insights.cashflow.inflowBase) * 100}%`,
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs tabular-nums">
+                    <div className="rounded-[12px] bg-[var(--pocket-subtle)] p-3">
+                      <p className="flex items-center gap-1.5 text-[var(--pocket-muted)]">
+                        <span className="h-2 w-2 rounded-full bg-[#183B2D] dark:bg-[#2F9B72]" />
+                        固定开支
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[var(--pocket-text)]">
+                        {formatCNY(insights.cashflow.fixedSpentCents)}
+                      </p>
+                    </div>
+                    <div className="rounded-[12px] bg-[var(--pocket-subtle)] p-3">
+                      <p className="flex items-center gap-1.5 text-[var(--pocket-muted)]">
+                        <span className="h-2 w-2 rounded-full bg-[#D8A64C]" />
+                        弹性与兴趣支出
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[var(--pocket-text)]">
+                        {formatCNY(insights.cashflow.flexSpentCents)}
+                      </p>
+                    </div>
+                    <div className="rounded-[12px] bg-[var(--pocket-subtle)] p-3">
+                      <p className="flex items-center gap-1.5 text-[var(--pocket-muted)]">
+                        <span className="h-2 w-2 rounded-full bg-[#5D96D2]" />
+                        实际储蓄沉淀
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[#5D96D2]">
+                        {formatCNY(insights.cashflow.actualSavedCents)}
+                      </p>
+                    </div>
+                    <div className="rounded-[12px] bg-[var(--pocket-subtle)] p-3">
+                      <p className="flex items-center gap-1.5 text-[var(--pocket-muted)]">
+                        <span className="h-2 w-2 rounded-full bg-[#2F9B72]/50" />
+                        当期留存现金
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[#2F9B72]">
+                        {formatCNY(insights.cashflow.remainingCashCents)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section aria-label="每周消费节奏" className="pocket-card-lg p-5 shadow-xs">
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--pocket-text)]">周一至周日消费节奏</h2>
+                    <p className="text-xs text-[var(--pocket-muted)]">
+                      周末消费占比 <strong className="text-[var(--pocket-text)]">{insights.weekendSharePct}%</strong> · 橙色为周末消费柱
+                    </p>
+                  </div>
+                </div>
+                <div className="h-52 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={insights.weekdayData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: axisColor }} />
+                      <YAxis tick={{ fontSize: 11, fill: axisColor }} />
+                      <Tooltip
+                        formatter={(val: number) => [`¥${val.toFixed(2)}`, '累计支出']}
+                        contentStyle={tooltipStyle}
+                      />
+                      <Bar dataKey="yuan" radius={[6, 6, 0, 0]} maxBarSize={32}>
+                        {insights.weekdayData.map((entry) => (
+                          <Cell
+                            key={entry.label}
+                            fill={entry.isWeekend ? '#D8A64C' : isDark ? '#45B88B' : '#183B2D'}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
               </section>
             </div>

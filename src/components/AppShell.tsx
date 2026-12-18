@@ -8,15 +8,19 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   ListOrdered,
   PieChart,
   Plus,
+  Search,
   Settings,
   Wallet,
 } from 'lucide-react'
 import { apiFetch, ApiError } from '@/lib/api'
 import { usePocketStore } from '@/store/usePocketStore'
 import type { CycleDTO, DashboardPayload, PocketSettings, PocketUser } from '@/types/pocket'
+import { CommandPalette } from './CommandPalette'
 import { QuickRecordModal } from './QuickRecordModal'
 
 const NAV_ITEMS = [
@@ -34,7 +38,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeCycleId = usePocketStore((s) => s.activeCycleId)
   const setActiveCycleId = usePocketStore((s) => s.setActiveCycleId)
   const openQuickRecord = usePocketStore((s) => s.openQuickRecord)
+  const theme = usePocketStore((s) => s.theme)
   const setTheme = usePocketStore((s) => s.setTheme)
+  const privacyMode = usePocketStore((s) => s.privacyMode)
+  const togglePrivacyMode = usePocketStore((s) => s.togglePrivacyMode)
+  const setCommandPaletteOpen = usePocketStore((s) => s.setCommandPaletteOpen)
   const showToast = usePocketStore((s) => s.showToast)
 
   const meQuery = useQuery({
@@ -71,9 +79,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [dashQuery.data?.cycle, activeCycleId, setActiveCycleId])
 
-  // 全局键盘快捷键：按 N 键任意页面秒开快速记账（输入框聚焦时绝不误触）
+  // 全局键盘快捷键：⌘K/Ctrl+K 命令面板、N 极速记账、P 隐私模式（输入框聚焦时不误触）
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCommandPaletteOpen(true)
+        return
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
@@ -81,11 +94,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault()
         openQuickRecord({ type: 'EXPENSE' })
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault()
+        togglePrivacyMode()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [openQuickRecord])
+  }, [openQuickRecord, setCommandPaletteOpen, togglePrivacyMode])
+
+  async function toggleAppTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    await apiFetch('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ theme: next }),
+    }).catch(() => {})
+    showToast(next === 'dark' ? '已切换为深灰绿夜间主题' : '已切换为浅色暖纸主题', 'info')
+  }
 
   async function shiftActiveCycle(delta: number) {
     const curId = activeCycleId || dashQuery.data?.cycle?.id
@@ -211,8 +237,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* 右侧：快速记账 + 设置 */}
-          <div className="flex items-center gap-2">
+          {/* 右侧：命令面板 + 隐私模式 + 快速记账 + 设置 */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label="打开命令面板"
+              title="命令面板 (⌘K)"
+              className="hidden h-9 items-center gap-1.5 rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-surface)] px-2.5 text-xs text-[var(--pocket-muted)] transition hover:text-[var(--pocket-text)] lg:inline-flex"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="rounded bg-[var(--pocket-subtle)] px-1 py-0.5 text-[10px] font-semibold">⌘K</span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              aria-label={privacyMode ? '关闭隐私模式' : '开启隐私模式'}
+              title={privacyMode ? '关闭隐私模式 (P)' : '开启隐私模式隐藏金额 (P)'}
+              className={`flex h-9 w-9 items-center justify-center rounded-[10px] border transition ${
+                privacyMode
+                  ? 'border-[#D8A64C] bg-[#D8A64C]/15 text-[#9E701C] dark:text-[#E5B763]'
+                  : 'border-[var(--pocket-border)] bg-[var(--pocket-surface)] text-[var(--pocket-muted)] hover:text-[var(--pocket-text)]'
+              }`}
+            >
+              {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
             <button
               type="button"
               onClick={() => openQuickRecord({ type: 'EXPENSE' })}
@@ -268,6 +317,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </nav>
+
+      {/* 全局命令面板（⌘K / Ctrl+K） */}
+      <CommandPalette
+        accounts={dashQuery.data?.accounts ?? []}
+        categories={dashQuery.data?.categories ?? []}
+        recentTransactions={dashQuery.data?.cycleTransactions ?? []}
+        onToggleTheme={() => void toggleAppTheme()}
+      />
 
       {/* 全局 5 秒极速记账弹窗 */}
       <QuickRecordModal

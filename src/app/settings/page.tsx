@@ -18,6 +18,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
@@ -579,6 +580,36 @@ export default function SettingsPage() {
       showToast(`已清除 ${res.deletedTransactions} 条演示账单，真实数据完好保留`, 'info')
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '清除失败', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleJsonRestore(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setBusy(true)
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const res = await apiFetch<{
+        createdAccounts: number
+        createdCategories: number
+        importedTransactions: number
+        skippedDuplicates: number
+      }>('/api/import/json', {
+        method: 'POST',
+        body: JSON.stringify(parsed),
+      })
+      await refreshAll()
+      showToast(
+        `备份恢复完成：导入 ${res.importedTransactions} 笔账单、补建 ${res.createdAccounts} 个账户与 ${res.createdCategories} 个分类${
+          res.skippedDuplicates > 0 ? `（跳过 ${res.skippedDuplicates} 笔重复）` : ''
+        }`,
+      )
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'JSON 备份格式无效或恢复失败', 'error')
     } finally {
       setBusy(false)
     }
@@ -1536,6 +1567,17 @@ export default function SettingsPage() {
                 <Download className="h-3.5 w-3.5" />
                 导出完整 JSON 备份
               </a>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-[#183B2D]/30 bg-[#183B2D]/8 px-4 py-2 text-xs font-semibold text-[#183B2D] transition hover:bg-[#183B2D]/14 dark:border-[#2F9B72]/40 dark:bg-[#2F9B72]/15 dark:text-[#7FE2B8]">
+                <Upload className="h-3.5 w-3.5" />
+                从 JSON 备份恢复导入
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={busy}
+                  onChange={(e) => void handleJsonRestore(e)}
+                  className="hidden"
+                />
+              </label>
             </div>
           </section>
 

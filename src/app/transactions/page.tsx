@@ -431,6 +431,79 @@ export default function TransactionsPage() {
             />
           </div>
 
+          {/* 快捷日期胶囊 + 本周期高频分类快筛 */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-[var(--pocket-muted)]">日期：</span>
+            {[
+              {
+                label: '今天',
+                apply: () => {
+                  const t = dayjs().format('YYYY-MM-DD')
+                  setScope('all')
+                  setFromDate(t)
+                  setToDate(t)
+                },
+              },
+              {
+                label: '近 7 天',
+                apply: () => {
+                  setScope('all')
+                  setFromDate(dayjs().subtract(6, 'day').format('YYYY-MM-DD'))
+                  setToDate(dayjs().format('YYYY-MM-DD'))
+                },
+              },
+              {
+                label: '近 30 天',
+                apply: () => {
+                  setScope('all')
+                  setFromDate(dayjs().subtract(29, 'day').format('YYYY-MM-DD'))
+                  setToDate(dayjs().format('YYYY-MM-DD'))
+                },
+              },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={p.apply}
+                className="rounded-[6px] border border-[var(--pocket-border)] bg-[var(--pocket-surface)] px-2 py-0.5 font-medium text-[var(--pocket-text)] transition hover:bg-[var(--pocket-subtle)]"
+              >
+                {p.label}
+              </button>
+            ))}
+
+            {(metaQuery.data?.summary.categoryProgress ?? []).some((c) => c.actualSpentCents > 0) && (
+              <>
+                <span className="ml-2 text-[var(--pocket-muted)]">高频分类：</span>
+                {(metaQuery.data?.summary.categoryProgress ?? [])
+                  .filter((c) => c.actualSpentCents > 0)
+                  .sort((a, b) => b.actualSpentCents - a.actualSpentCents)
+                  .slice(0, 4)
+                  .map((c) => (
+                    <button
+                      key={c.categoryId}
+                      type="button"
+                      onClick={() =>
+                        setCategoryFilter((cur) => (cur === c.categoryId ? '' : c.categoryId))
+                      }
+                      className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 font-medium transition ${
+                        categoryFilter === c.categoryId
+                          ? 'bg-[#183B2D] text-white dark:bg-[#2F9B72]'
+                          : 'bg-[var(--pocket-subtle)] text-[var(--pocket-text)] hover:bg-[#183B2D]/10'
+                      }`}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{
+                          backgroundColor: categoryFilter === c.categoryId ? '#fff' : c.categoryColor,
+                        }}
+                      />
+                      {c.categoryName}
+                    </button>
+                  ))}
+              </>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
               {TYPE_OPTIONS.map((opt) => (

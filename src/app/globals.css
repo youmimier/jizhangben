@@ -51,6 +51,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Pocket 1.3 一键隐私模式：模糊金额数字，悬停单个数字可临时查看 */
+.pocket-privacy .tabular-nums {
+  filter: blur(7px);
+  transition: filter 180ms ease;
+  user-select: none;
+}
+.pocket-privacy .tabular-nums:hover {
+  filter: blur(0);
+}
+
 .pocket-card-lg {
   border-radius: 18px;
   background-color: var(--pocket-surface);

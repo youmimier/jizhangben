@@ -176,11 +176,37 @@ try {
   await page.click('section[aria-label="月度消费大日历"] button:has-text("全部支出")')
   await page.click('section[aria-label="月度消费大日历"] button:has-text("自然月")')
 
-  // 7. 分析页（财务体检 + 消费复盘结论 + 6周期对比）
+  // 7. 分析页（财务体检 + 消费复盘结论 + 资金流向 + 每周消费节奏 + 6周期对比）
   await page.goto(`${baseUrl}/analytics`, { waitUntil: 'networkidle' })
   await page.waitForSelector('text=消费复盘结论')
+  await page.waitForSelector('section[aria-label="周期资金流向"]')
+  await page.waitForSelector('section[aria-label="每周消费节奏"]')
   await page.waitForTimeout(600)
-  await page.screenshot({ path: 'scripts/screenshots/pocket-v11-analytics.png', fullPage: true })
+  await page.screenshot({ path: 'scripts/screenshots/pocket-v13-analytics.png', fullPage: true })
+
+  // 7.5 测试全局命令面板 (⌘K) 与一键隐私模式
+  await page.click('button[aria-label="打开命令面板"]')
+  await page.waitForSelector('div[role="dialog"][aria-label="全局命令面板"]')
+  await page.fill('input[aria-label="命令面板搜索"]', '咖啡 22')
+  await page.waitForSelector('text=回车立即记账')
+  await page.screenshot({ path: 'scripts/screenshots/pocket-v13-command-palette.png' })
+  await page.click('button[aria-label="关闭命令面板"]')
+
+  await page.click('button[aria-label="开启隐私模式"]')
+  const hasPrivacyClass = await page.evaluate(() =>
+    document.documentElement.classList.contains('pocket-privacy'),
+  )
+  assert.equal(hasPrivacyClass, true, '隐私模式应添加 pocket-privacy 类')
+  await page.click('button[aria-label="关闭隐私模式"]')
+
+  // 7.8 验证 JSON 备份导出 + 幂等恢复导入接口
+  const jsonBackupRes = await page.request.get(`${baseUrl}/api/export?format=json`)
+  assert.equal(jsonBackupRes.status(), 200)
+  const backupJson = await jsonBackupRes.json()
+  const restoreRes = await page.request.post(`${baseUrl}/api/import/json`, { data: backupJson })
+  assert.equal(restoreRes.status(), 201)
+  const restoreData = await restoreRes.json()
+  assert.equal(restoreData.importedTransactions, 0, '同库幂等恢复应自动跳过所有重复交易')
 
   // 8. 深灰绿深色模式首页截图
   await page.goto(`${baseUrl}/settings`, { waitUntil: 'networkidle' })

@@ -33,6 +33,8 @@ interface PocketUIState {
   lastIncomeCategoryId: string | null
   toast: ToastState | null
   theme: 'light' | 'dark'
+  privacyMode: boolean
+  commandPaletteOpen: boolean
 
   setActiveCycleId: (id: string | null) => void
   setCalendarMonth: (month: string) => void
@@ -49,6 +51,8 @@ interface PocketUIState {
   showToast: (message: string, tone?: ToastState['tone']) => void
   dismissToast: () => void
   setTheme: (theme: 'light' | 'dark') => void
+  togglePrivacyMode: () => void
+  setCommandPaletteOpen: (open: boolean) => void
 }
 
 let toastSeed = 0
@@ -67,6 +71,8 @@ export const usePocketStore = create<PocketUIState>((set) => ({
   lastIncomeCategoryId: null,
   toast: null,
   theme: 'light',
+  privacyMode: false,
+  commandPaletteOpen: false,
 
   setActiveCycleId: (id) => set({ activeCycleId: id }),
   setCalendarMonth: (month) => set({ calendarMonth: month }),
@@ -118,4 +124,13 @@ export const usePocketStore = create<PocketUIState>((set) => ({
     }
     set({ theme })
   },
+  togglePrivacyMode: () =>
+    set((s) => {
+      const next = !s.privacyMode
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('pocket-privacy', next)
+      }
+      return { privacyMode: next }
+    }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
 }))
