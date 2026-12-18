@@ -105,6 +105,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }
 
+  if (meQuery.isError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--pocket-bg)] p-6">
+        <div className="pocket-card-lg max-w-sm p-6 text-center">
+          <p className="text-base font-semibold text-[var(--pocket-text)]">Pocket 暂时无法连接服务</p>
+          <p className="mt-1.5 text-xs text-[var(--pocket-muted)]">
+            {meQuery.error instanceof Error ? meQuery.error.message : '请检查本地数据库服务是否正常运行'}
+          </p>
+          <div className="mt-4 flex justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => void meQuery.refetch()}
+              className="rounded-[10px] bg-[#183B2D] px-4 py-2 text-xs font-semibold text-white dark:bg-[#2F9B72]"
+            >
+              重新加载
+            </button>
+            <Link
+              href="/login"
+              className="rounded-[10px] border border-[var(--pocket-border)] px-4 py-2 text-xs font-medium text-[var(--pocket-text)]"
+            >
+              前往登录页
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (meQuery.isLoading || (meQuery.isSuccess && !meQuery.data.user)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--pocket-bg)]">

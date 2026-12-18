@@ -52,7 +52,7 @@ export default function DashboardPage() {
     activeCycleId ? `&cycleId=${encodeURIComponent(activeCycleId)}` : ''
   }`
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dashboard', activeCycleId, calendarMonth],
     queryFn: () => apiFetch<DashboardPayload>(queryUrl),
   })
@@ -156,7 +156,21 @@ export default function DashboardPage() {
 
   return (
     <AppShell>
-      {isLoading || !data ? (
+      {isError ? (
+        <div className="pocket-card-lg p-8 text-center">
+          <p className="text-base font-semibold text-[var(--pocket-text)]">首页数据加载失败</p>
+          <p className="mt-1.5 text-xs text-[var(--pocket-muted)]">
+            {error instanceof Error ? error.message : '请检查本地 PostgreSQL 是否正常启动'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="mt-4 rounded-[10px] bg-[#183B2D] px-4 py-2 text-xs font-semibold text-white dark:bg-[#2F9B72]"
+          >
+            点击重试
+          </button>
+        </div>
+      ) : isLoading || !data ? (
         <div className="space-y-5">
           <div className="grid gap-4 lg:grid-cols-12">
             <div className="h-48 animate-pulse rounded-[18px] bg-[var(--pocket-surface)] lg:col-span-5" />

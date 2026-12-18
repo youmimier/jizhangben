@@ -15,24 +15,20 @@ if (!fs.existsSync(envPath) && fs.existsSync(envExamplePath)) {
 function isPortOpen(port) {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host: '127.0.0.1', port })
+    socket.setTimeout(800)
     socket.once('connect', () => {
-      socket.destroy()
+      socket.end()
       resolve(true)
+    })
+    socket.once('timeout', () => {
+      socket.destroy()
+      resolve(false)
     })
     socket.once('error', () => {
       socket.destroy()
       resolve(false)
     })
   })
-}
-
-async function waitForPort(port, timeoutMs = 25000) {
-  const start = Date.now()
-  while (Date.now() - start < timeoutMs) {
-    if (await isPortOpen(port)) return true
-    await new Promise((r) => setTimeout(r, 350))
-  }
-  return false
 }
 
 const isWin = process.platform === 'win32'
@@ -49,22 +45,49 @@ function shutdown() {
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 
-async function main() {
-  const pgAlreadyUp = await isPortOpen(54329)
-  if (!pgAlreadyUp) {
-    console.log('1/2 正在启动本地 PostgreSQL (127.0.0.1:54329)...')
-    pgProc = spawn(npmCmd, ['run', 'db:local'], { stdio: 'inherit', cwd })
+function startLocalPgAndWait() {
+  return new Promise((resolve, reject) => {
+    pgProc = spawn(npmCmd, ['run', 'db:local'], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    let resolved = false
+    const timer = setTimeout(() => {
+      if (!resolved) reject(new Error('等待本地 PostgreSQL 启动超时（25s）'))
+    }, 25000)
+
+    pgProc.stdout?.on('data', (chunk) => {
+      const text = chunk.toString()
+      process.stdout.write(text)
+      if (!resolved && (text.includes('已就绪') || text.includes('ready'))) {
+        resolved = true
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+
+    pgProc.stderr?.on('data', (chunk) => {
+      process.stderr.write(chunk.toString())
+    })
+
     pgProc.on('exit', (code) => {
-      if (code && code !== 0) {
+      clearTimeout(timer)
+      if (!resolved) {
+        reject(new Error(`本地数据库启动失败并退出（code=${code}）`))
+      } else if (code && code !== 0) {
         console.error(`本地数据库异常退出（code=${code}）`)
         shutdown()
       }
     })
-    const ok = await waitForPort(54329)
-    if (!ok) {
-      console.error('等待本地 PostgreSQL 启动超时，请检查 54329 端口占用')
-      shutdown()
-    }
+  })
+}
+
+async function main() {
+  const pgAlreadyUp = await isPortOpen(54329)
+  if (!pgAlreadyUp) {
+    console.log('1/2 正在启动本地 PostgreSQL (127.0.0.1:54329)...')
+    await startLocalPgAndWait()
   } else {
     console.log('1/2 检测到本地 PostgreSQL 已在 54329 端口运行')
   }
@@ -78,6 +101,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err)
+  console.error(err instanceof Error ? err.message : err)
   shutdown()
 })
