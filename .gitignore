@@ -9,3 +9,4 @@ dist/
 scripts/screenshots/
 *.log
 .DS_Store
+tsconfig.tsbuildinfo
