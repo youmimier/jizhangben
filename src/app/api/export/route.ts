@@ -95,25 +95,42 @@ export async function GET(request: Request) {
     })
   }
 
-  // 默认全量 JSON 备份
-  const [settings, accounts, categories, cycles, incomePlans, budgetItems, transactions, recurringBills, billInstances, savingsGoals, savingsRecords] =
-    await Promise.all([
-      prisma.userSetting.findUnique({ where: { userId: user.id } }),
-      prisma.account.findMany({ where: { userId: user.id } }),
-      prisma.category.findMany({ where: { userId: user.id } }),
-      prisma.budgetCycle.findMany({ where: { userId: user.id } }),
-      prisma.incomePlan.findMany({ where: { userId: user.id } }),
-      prisma.budgetItem.findMany({ where: { userId: user.id } }),
-      prisma.transaction.findMany({ where: { userId: user.id } }),
-      prisma.recurringBill.findMany({ where: { userId: user.id } }),
-      prisma.billInstance.findMany({ where: { userId: user.id } }),
-      prisma.savingsGoal.findMany({ where: { userId: user.id } }),
-      prisma.savingsRecord.findMany({ where: { userId: user.id } }),
-    ])
+  // 默认全量 JSON 备份（Pocket 1.1 全量表）
+  const [
+    settings,
+    accounts,
+    categories,
+    cycles,
+    incomePlans,
+    budgetItems,
+    budgetAdjustments,
+    fundReservations,
+    transactions,
+    recurringBills,
+    billInstances,
+    recurringTemplates,
+    savingsGoals,
+    savingsRecords,
+  ] = await Promise.all([
+    prisma.userSetting.findUnique({ where: { userId: user.id } }),
+    prisma.account.findMany({ where: { userId: user.id } }),
+    prisma.category.findMany({ where: { userId: user.id } }),
+    prisma.budgetCycle.findMany({ where: { userId: user.id } }),
+    prisma.incomePlan.findMany({ where: { userId: user.id } }),
+    prisma.budgetItem.findMany({ where: { userId: user.id } }),
+    prisma.budgetAdjustment.findMany({ where: { userId: user.id } }),
+    prisma.fundReservation.findMany({ where: { userId: user.id } }),
+    prisma.transaction.findMany({ where: { userId: user.id } }),
+    prisma.recurringBill.findMany({ where: { userId: user.id } }),
+    prisma.billInstance.findMany({ where: { userId: user.id } }),
+    prisma.recurringTemplate.findMany({ where: { userId: user.id } }),
+    prisma.savingsGoal.findMany({ where: { userId: user.id } }),
+    prisma.savingsRecord.findMany({ where: { userId: user.id } }),
+  ])
 
   const payload = JSON.stringify(
     {
-      product: 'Pocket 1.0',
+      product: 'Pocket 1.1',
       exportedAt: new Date().toISOString(),
       user: { id: user.id, email: user.email, name: user.name },
       settings,
@@ -122,9 +139,12 @@ export async function GET(request: Request) {
       cycles,
       incomePlans,
       budgetItems,
+      budgetAdjustments,
+      fundReservations,
       transactions,
       recurringBills,
       billInstances,
+      recurringTemplates,
       savingsGoals,
       savingsRecords,
     },

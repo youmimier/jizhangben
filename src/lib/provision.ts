@@ -151,16 +151,18 @@ export async function provisionNewUser(userId: string): Promise<void> {
     }
   }
 
-  // 5. 默认储蓄目标：每周期 ¥880（PRD 第 3.5 节）
+  // 5. 默认储蓄目标：长期储蓄 每周期 ¥880（PRD 1.1 第 2.4 & 8.1 节）
   const existingGoals = await prisma.savingsGoal.count({ where: { userId } })
   if (existingGoals === 0) {
     await prisma.savingsGoal.create({
       data: {
         userId,
-        name: '周期储蓄目标',
+        name: '长期储蓄',
         targetPerCycleCents: 88000n,
         targetTotalCents: 1056000n, // 年度 12 周期参考目标 ¥10,560
         savingsAccountId,
+        priority: 1,
+        status: 'ACTIVE',
         isDefault: true,
         isActive: true,
       },

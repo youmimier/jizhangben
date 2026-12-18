@@ -71,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [dashQuery.data?.cycle, activeCycleId, setActiveCycleId])
 
-  // 全局键盘快捷键：按 N 键任意页面秒开快速记账
+  // 全局键盘快捷键：按 N 键任意页面秒开快速记账（输入框聚焦时绝不误触）
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -109,27 +109,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--pocket-bg)]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-9 w-9 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-900 dark:border-zinc-700 dark:border-t-white" />
-          <p className="text-sm text-zinc-500">正在加载 Pocket…</p>
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-[#183B2D]/20 border-t-[#183B2D] dark:border-[#2F9B72]/20 dark:border-t-[#2F9B72]" />
+          <p className="text-sm text-[var(--pocket-muted)]">正在加载 Pocket…</p>
         </div>
       </div>
     )
   }
 
   const currentCycle = dashQuery.data?.cycle
+  const lastTransaction = dashQuery.data?.cycleTransactions?.[0] ?? null
 
   return (
-    <div className="min-h-screen bg-[var(--pocket-bg)] pb-20 md:pb-10">
-      {/* 顶部导航栏（Pocket Logo + 4 主导航 + 工资周期切换 + 设置 + 快速记账） */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/85 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-950/85">
+    <div className="min-h-screen bg-[var(--pocket-bg)] text-[var(--pocket-text)] pb-20 md:pb-10">
+      {/* 顶部导航栏 */}
+      <header className="sticky top-0 z-30 border-b border-[var(--pocket-border)] bg-[var(--pocket-surface)]/90 backdrop-blur-xl">
         <div className="mx-auto flex h-15 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           {/* Logo & 桌面主导航 */}
           <div className="flex items-center gap-6">
             <Link href="/" className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-950 text-sm font-bold text-white shadow-sm dark:bg-white dark:text-zinc-950">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#183B2D] text-sm font-bold text-white shadow-xs dark:bg-[#2F9B72]">
                 P
               </span>
-              <span className="text-base font-semibold tracking-tight text-zinc-950 dark:text-white">
+              <span className="text-base font-semibold tracking-tight text-[var(--pocket-text)]">
                 Pocket
               </span>
             </Link>
@@ -142,10 +143,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+                    className={`flex items-center gap-1.5 rounded-[10px] px-3.5 py-1.5 text-sm font-medium transition ${
                       active
-                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white'
+                        ? 'bg-[#183B2D] text-white dark:bg-[#2F9B72] dark:text-white'
+                        : 'text-[var(--pocket-muted)] hover:bg-[var(--pocket-subtle)] hover:text-[var(--pocket-text)]'
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -157,17 +158,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* 工资周期切换器 */}
-          <div className="flex items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-50/90 px-1 py-1 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex items-center gap-1 rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-1 py-1">
             <button
               type="button"
               onClick={() => void shiftActiveCycle(-1)}
               aria-label="上一工资周期"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-surface)] hover:text-[var(--pocket-text)]"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <span
-              className="px-2 text-xs font-medium whitespace-nowrap text-zinc-800 tabular-nums sm:text-sm dark:text-zinc-200"
+              className="px-2 text-xs font-medium whitespace-nowrap text-[var(--pocket-text)] tabular-nums sm:text-sm"
               title={currentCycle ? `工资周期：${currentCycle.startDate} 至 ${currentCycle.endDate}` : ''}
             >
               {currentCycle ? currentCycle.displayRange : '加载周期…'}
@@ -176,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => void shiftActiveCycle(1)}
               aria-label="下一工资周期"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-surface)] hover:text-[var(--pocket-text)]"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -187,7 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => openQuickRecord({ type: 'EXPENSE' })}
-              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 sm:text-sm dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+              className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#183B2D] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#122E23] active:scale-[0.98] sm:text-sm dark:bg-[#2F9B72] dark:hover:bg-[#278360]"
             >
               <Plus className="h-4 w-4" />
               <span className="hidden sm:inline">记一笔</span>
@@ -195,10 +196,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/settings"
               aria-label="设置"
-              className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+              className={`flex h-9 w-9 items-center justify-center rounded-[10px] border transition ${
                 pathname.startsWith('/settings')
-                  ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                  : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+                  ? 'border-[#183B2D] bg-[#183B2D] text-white dark:border-[#2F9B72] dark:bg-[#2F9B72]'
+                  : 'border-[var(--pocket-border)] bg-[var(--pocket-surface)] text-[var(--pocket-muted)] hover:text-[var(--pocket-text)]'
               }`}
             >
               <Settings className="h-4 w-4" />
@@ -208,12 +209,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* 页面主容器 */}
-      <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">{children}</main>
+
+      {/* 克制页脚标语 */}
+      <footer className="mx-auto hidden max-w-6xl px-6 pb-4 pt-2 text-center text-[11px] text-[var(--pocket-muted)]/75 md:block">
+        Pocket 1.1 · Personal Finance OS — Make every dollar count.
+      </footer>
 
       {/* 移动端底部四导航 */}
       <nav
         aria-label="底部导航"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/90 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden dark:border-zinc-800/80 dark:bg-zinc-950/90"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--pocket-border)] bg-[var(--pocket-surface)]/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
       >
         <div className="grid grid-cols-4">
           {NAV_ITEMS.map((item) => {
@@ -224,7 +230,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
-                  active ? 'text-zinc-950 dark:text-white' : 'text-zinc-400 dark:text-zinc-500'
+                  active ? 'text-[#183B2D] dark:text-[#45B88B]' : 'text-[var(--pocket-muted)]'
                 }`}
               >
                 <Icon className="h-5 w-5" strokeWidth={active ? 2.2 : 1.7} />
@@ -239,6 +245,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <QuickRecordModal
         accounts={dashQuery.data?.accounts ?? []}
         categories={dashQuery.data?.categories ?? []}
+        lastTransaction={lastTransaction}
+        recurringTemplates={dashQuery.data?.recurringTemplates ?? []}
       />
     </div>
   )

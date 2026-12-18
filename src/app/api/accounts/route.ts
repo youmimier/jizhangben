@@ -15,8 +15,10 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data
+  const isLiability = d.isLiability || d.type === 'CREDIT' || d.type === 'LOAN'
+  const isSavings = !isLiability && (d.isSavings || d.type === 'SAVINGS')
   const created = await prisma.$transaction(async (tx) => {
-    if (d.isDefault) {
+    if (d.isDefault && !isLiability) {
       await tx.account.updateMany({ where: { userId: user.id }, data: { isDefault: false } })
     }
     return tx.account.create({
@@ -26,8 +28,9 @@ export async function POST(request: Request) {
         type: d.type,
         initialBalanceCents: BigInt(d.initialBalanceCents),
         color: d.color,
-        isDefault: d.isDefault,
-        isSavings: d.isSavings || d.type === 'SAVINGS',
+        isDefault: !isLiability && d.isDefault,
+        isSavings,
+        isLiability,
       },
     })
   })
@@ -42,6 +45,7 @@ export async function POST(request: Request) {
         color: created.color,
         isDefault: created.isDefault,
         isSavings: created.isSavings,
+        isLiability: created.isLiability,
       },
     },
     { status: 201 },

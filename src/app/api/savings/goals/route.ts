@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireAuthUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { dateKeyToUtcDate, utcDateToDateKey } from '@/lib/cycle'
 import { toNumberCents } from '@/lib/money'
 import { createSavingsGoalSchema } from '@/lib/validators'
 
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data
-    let savingsAccountId = d.savingsAccountId ?? null
+    const savingsAccountId = d.savingsAccountId ?? null
     if (savingsAccountId) {
       const acc = await prisma.account.findFirst({
         where: { id: savingsAccountId, userId: user.id },
@@ -39,6 +40,9 @@ export async function POST(request: Request) {
             ? BigInt(d.targetTotalCents)
             : null,
         savingsAccountId,
+        deadline: d.deadline ? dateKeyToUtcDate(d.deadline) : null,
+        priority: d.priority ?? 2,
+        status: d.status ?? 'ACTIVE',
         isDefault: false,
         isActive: true,
       },
@@ -53,6 +57,9 @@ export async function POST(request: Request) {
           targetTotalCents:
             goal.targetTotalCents !== null ? toNumberCents(goal.targetTotalCents) : null,
           savingsAccountId: goal.savingsAccountId,
+          deadline: goal.deadline ? utcDateToDateKey(goal.deadline) : null,
+          priority: goal.priority,
+          status: goal.status,
           isDefault: goal.isDefault,
         },
       },

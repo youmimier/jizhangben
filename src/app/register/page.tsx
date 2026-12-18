@@ -49,51 +49,51 @@ export default function RegisterPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--pocket-bg)] px-4 py-12">
-      <div className="w-full max-w-sm rounded-3xl border border-zinc-200/80 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="pocket-card-lg w-full max-w-sm p-8 shadow-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-950 text-xl font-bold text-white dark:bg-white dark:text-zinc-950">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-[14px] bg-[#183B2D] text-xl font-bold text-white dark:bg-[#2F9B72]">
             P
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">创建 Pocket 账号</h1>
-          <p className="mt-1 text-xs text-zinc-500">默认配置每月 5 日工资周期 · ¥5,000 计划收入 · ¥880 储蓄目标</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--pocket-text)]">创建 Pocket 账号</h1>
+          <p className="mt-1 text-xs text-[var(--pocket-muted)]">默认每月 5 日发薪周期 · ¥5,000 计划收入 · ¥880 长期储蓄</p>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">昵称</label>
+            <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">昵称</label>
             <input
               {...register('name')}
               type="text"
               placeholder="怎么称呼你"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:focus:border-white"
+              className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3.5 py-2.5 text-sm outline-none"
             />
-            {errors.name && <p className="mt-1 text-xs text-rose-500">{errors.name.message}</p>}
+            {errors.name && <p className="mt-1 text-xs text-[#D96B70]">{errors.name.message}</p>}
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">邮箱</label>
+            <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">邮箱</label>
             <input
               {...register('email')}
               type="email"
               placeholder="name@example.com"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:focus:border-white"
+              className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3.5 py-2.5 text-sm outline-none"
             />
-            {errors.email && <p className="mt-1 text-xs text-rose-500">{errors.email.message}</p>}
+            {errors.email && <p className="mt-1 text-xs text-[#D96B70]">{errors.email.message}</p>}
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">密码（至少 6 位）</label>
+            <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">密码（至少 6 位）</label>
             <input
               {...register('password')}
               type="password"
               placeholder="设置登录密码"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:focus:border-white"
+              className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3.5 py-2.5 text-sm outline-none"
             />
-            {errors.password && <p className="mt-1 text-xs text-rose-500">{errors.password.message}</p>}
+            {errors.password && <p className="mt-1 text-xs text-[#D96B70]">{errors.password.message}</p>}
           </div>
 
           {errorMsg && (
-            <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-950/50 dark:text-rose-400">
+            <p className="rounded-[10px] bg-[#D96B70]/12 px-3 py-2 text-xs text-[#C15257] dark:text-[#E38186]">
               {errorMsg}
             </p>
           )}
@@ -101,15 +101,15 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full rounded-2xl bg-zinc-950 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="w-full rounded-[10px] bg-[#183B2D] py-3 text-sm font-semibold text-white transition hover:bg-[#122E23] disabled:opacity-50 dark:bg-[#2F9B72]"
           >
             {isSubmitting ? '创建中…' : '创建并进入 Pocket'}
           </button>
         </form>
 
-        <p className="mt-5 text-center text-xs text-zinc-500">
+        <p className="mt-5 text-center text-xs text-[var(--pocket-muted)]">
           已有账号？{' '}
-          <Link href="/login" className="font-semibold text-zinc-950 underline-offset-4 hover:underline dark:text-white">
+          <Link href="/login" className="font-semibold text-[#183B2D] underline-offset-4 hover:underline dark:text-[#45B88B]">
             直接登录
           </Link>
         </p>

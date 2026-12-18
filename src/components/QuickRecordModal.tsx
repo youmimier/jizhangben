@@ -6,12 +6,12 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import dayjs from 'dayjs'
 import { useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2, X } from 'lucide-react'
+import { Copy, Plus, Repeat, Trash2, X } from 'lucide-react'
 import { apiFetch, ApiError } from '@/lib/api'
 import { evaluateMoneyExpression } from '@/lib/expression'
 import { centsToYuanString, formatCNY } from '@/lib/money'
 import { usePocketStore } from '@/store/usePocketStore'
-import type { AccountDTO, CategoryDTO } from '@/types/pocket'
+import type { AccountDTO, CategoryDTO, RecurringTemplateDTO, TransactionDTO } from '@/types/pocket'
 
 const formSchema = z.object({
   type: z.enum(['EXPENSE', 'INCOME', 'TRANSFER', 'REFUND']),
@@ -46,37 +46,44 @@ const STAGE_STYLE: Record<
   { bg: string; badge: string; sign: string; cta: string }
 > = {
   EXPENSE: {
-    bg: 'bg-zinc-950 text-white dark:bg-zinc-950',
+    bg: 'bg-[#183B2D] text-white',
     badge: '支出',
     sign: '-¥',
-    cta: 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200',
+    cta: 'bg-[#183B2D] text-white hover:bg-[#122E23] dark:bg-[#2F9B72] dark:hover:bg-[#278360]',
   },
   INCOME: {
-    bg: 'bg-emerald-600 text-white',
+    bg: 'bg-[#2F9B72] text-white',
     badge: '收入',
     sign: '+¥',
-    cta: 'bg-emerald-600 text-white hover:bg-emerald-700',
+    cta: 'bg-[#2F9B72] text-white hover:bg-[#26805E]',
   },
   TRANSFER: {
-    bg: 'bg-sky-600 text-white',
+    bg: 'bg-[#5D96D2] text-white',
     badge: '转账',
     sign: '¥',
-    cta: 'bg-sky-600 text-white hover:bg-sky-700',
+    cta: 'bg-[#5D96D2] text-white hover:bg-[#4B82BD]',
   },
   REFUND: {
-    bg: 'bg-amber-600 text-white',
+    bg: 'bg-[#D8A64C] text-white',
     badge: '退款',
     sign: '+¥',
-    cta: 'bg-amber-600 text-white hover:bg-amber-700',
+    cta: 'bg-[#C49238] text-white hover:bg-[#AC7E2D]',
   },
 }
 
 interface Props {
   accounts: AccountDTO[]
   categories: CategoryDTO[]
+  lastTransaction?: TransactionDTO | null
+  recurringTemplates?: RecurringTemplateDTO[]
 }
 
-export function QuickRecordModal({ accounts, categories }: Props) {
+export function QuickRecordModal({
+  accounts,
+  categories,
+  lastTransaction = null,
+  recurringTemplates = [],
+}: Props) {
   const queryClient = useQueryClient()
   const open = usePocketStore((s) => s.quickRecordOpen)
   const editingTx = usePocketStore((s) => s.editingTx)
@@ -122,6 +129,7 @@ export function QuickRecordModal({ accounts, categories }: Props) {
   const txType = watch('type')
   const selectedCatId = watch('categoryId')
   const rawAmount = watch('amount')
+  const selectedToAccountId = watch('toAccountId')
   const visibleCats = txType === 'INCOME' ? incomeCats : expenseCats
 
   const exprEval = useMemo(() => evaluateMoneyExpression(rawAmount || ''), [rawAmount])
@@ -130,6 +138,9 @@ export function QuickRecordModal({ accounts, categories }: Props) {
     [visibleCats, selectedCatId],
   )
   const quickNotes = QUICK_NOTES_BY_CAT[selectedCatName] ?? ['日常消费', '午饭', '咖啡', '打车']
+  const isRepayingCard =
+    txType === 'TRANSFER' &&
+    Boolean(accounts.find((a) => a.id === selectedToAccountId)?.isLiability)
 
   useEffect(() => {
     if (!open) return
@@ -195,12 +206,39 @@ export function QuickRecordModal({ accounts, categories }: Props) {
 
   const stage = STAGE_STYLE[txType]
 
+  function applyLastTransaction() {
+    if (!lastTransaction) return
+    const t =
+      lastTransaction.type === 'SAVINGS_TRANSFER' || lastTransaction.type === 'REFUND'
+        ? 'EXPENSE'
+        : lastTransaction.type
+    setValue('type', t)
+    setValue('amount', centsToYuanString(lastTransaction.amountCents), { shouldValidate: true })
+    if (lastTransaction.categoryId) setValue('categoryId', lastTransaction.categoryId)
+    setValue('accountId', lastTransaction.accountId)
+    if (lastTransaction.toAccountId) setValue('toAccountId', lastTransaction.toAccountId)
+    setValue('note', lastTransaction.note || '')
+    showToast('已预填上一笔账单，确认后即可保存', 'info')
+  }
+
+  function applyTemplate(tpl: RecurringTemplateDTO) {
+    const t = tpl.type === 'INCOME' || tpl.type === 'TRANSFER' ? tpl.type : 'EXPENSE'
+    setValue('type', t)
+    setValue('amount', centsToYuanString(tpl.amountCents), { shouldValidate: true })
+    if (tpl.categoryId) setValue('categoryId', tpl.categoryId)
+    setValue('accountId', tpl.accountId)
+    if (tpl.toAccountId) setValue('toAccountId', tpl.toAccountId)
+    setValue('note', tpl.note || tpl.name)
+    showToast(`已载入模板「${tpl.name}」，请核对后点击确认记账`, 'info')
+  }
+
   async function invalidateAll() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
       queryClient.invalidateQueries({ queryKey: ['dashboard-meta'] }),
       queryClient.invalidateQueries({ queryKey: ['transactions'] }),
       queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+      queryClient.invalidateQueries({ queryKey: ['settings'] }),
     ])
   }
 
@@ -245,7 +283,9 @@ export function QuickRecordModal({ accounts, categories }: Props) {
           values.type === 'INCOME'
             ? `已记录收入 +${formatCNY(evaluated.cents)}`
             : values.type === 'TRANSFER'
-              ? `已记录账户转账 ${formatCNY(evaluated.cents)}`
+              ? isRepayingCard
+                ? `已完成信用卡还款 ${formatCNY(evaluated.cents)}（未重复计消费）`
+                : `已记录账户转账 ${formatCNY(evaluated.cents)}`
               : values.type === 'REFUND'
                 ? `已记录退款冲正 +${formatCNY(evaluated.cents)}`
                 : `已记支出 -${formatCNY(evaluated.cents)}`,
@@ -290,31 +330,63 @@ export function QuickRecordModal({ accounts, categories }: Props) {
         aria-modal="true"
         aria-label={editingTx ? '编辑账单' : '快速记账'}
         onClick={(e) => e.stopPropagation()}
-        className="animate-slide-up max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6 dark:bg-zinc-900"
+        className="animate-slide-up max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-[18px] bg-[var(--pocket-surface)] p-5 shadow-2xl sm:rounded-[18px] sm:p-6"
       >
-        <div className="mb-3.5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold text-zinc-950 dark:text-white">
+            <h2 className="text-lg font-semibold text-[var(--pocket-text)]">
               {editingTx ? '编辑账单' : '快速记账'}
             </h2>
-            <span className="hidden rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-400 sm:inline dark:bg-zinc-800">
+            <span className="hidden rounded-[6px] bg-[var(--pocket-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--pocket-muted)] sm:inline">
               支持 38.5+12 算式
             </span>
           </div>
-          <button
-            type="button"
-            onClick={close}
-            aria-label="关闭"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 text-zinc-500 hover:text-zinc-900 dark:bg-zinc-800 dark:text-zinc-400"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {!editingTx && lastTransaction && (
+              <button
+                type="button"
+                onClick={applyLastTransaction}
+                className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--pocket-border)] px-2 py-1 text-[11px] font-medium text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-subtle)] hover:text-[var(--pocket-text)]"
+              >
+                <Copy className="h-3 w-3" />
+                复制上一笔
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={close}
+              aria-label="关闭"
+              className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--pocket-subtle)] text-[var(--pocket-muted)] hover:text-[var(--pocket-text)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
+        {/* 重复记账模板快捷预填（需用户确认后入账，绝不自动产生虚假支出） */}
+        {!editingTx && recurringTemplates.length > 0 && (
+          <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--pocket-muted)]">
+              <Repeat className="h-3 w-3" />
+              模板：
+            </span>
+            {recurringTemplates.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => applyTemplate(tpl)}
+                className="shrink-0 rounded-[8px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--pocket-text)] transition hover:border-[#183B2D]/40"
+              >
+                {tpl.name} · {formatCNY(tpl.amountCents, { compact: true })}
+              </button>
+            ))}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          {/* 语义染色顶部金额舞台（支出/收入/转账/退款） */}
-          <div className={`rounded-2xl p-3.5 transition-colors duration-200 ${stage.bg}`}>
-            <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-black/15 p-1">
+          {/* 语义染色顶部金额舞台 */}
+          <div className={`rounded-[14px] p-3.5 transition-colors duration-200 ${stage.bg}`}>
+            <div className="mb-3 grid grid-cols-4 gap-1 rounded-[10px] bg-black/15 p-1">
               {(
                 [
                   { value: 'EXPENSE', label: '支出' },
@@ -327,9 +399,9 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                   key={opt.value}
                   type="button"
                   onClick={() => setValue('type', opt.value)}
-                  className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                  className={`rounded-[8px] py-1.5 text-xs font-semibold transition ${
                     txType === opt.value
-                      ? 'bg-white text-zinc-950 shadow-xs'
+                      ? 'bg-white text-[#171A18] shadow-xs'
                       : 'text-white/75 hover:text-white'
                   }`}
                 >
@@ -356,16 +428,16 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                 <button
                   type="button"
                   onClick={() => setValue('amount', centsToYuanString(exprEval.cents!))}
-                  className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums"
+                  className="rounded-[8px] bg-white/20 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums"
                 >
                   = {formatCNY(exprEval.cents)}
                 </button>
               </div>
             )}
           </div>
-          {errors.amount && <p className="-mt-2 text-xs text-rose-500">{errors.amount.message}</p>}
+          {errors.amount && <p className="-mt-2 text-xs text-[#D96B70]">{errors.amount.message}</p>}
 
-          {/* 快捷常用金额（非编辑且未输金额时辅助秒选） */}
+          {/* 快捷常用金额 */}
           {!editingTx && txType === 'EXPENSE' && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               {[15, 25, 38, 68, 120, 200].map((v) => (
@@ -373,7 +445,7 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                   key={v}
                   type="button"
                   onClick={() => setValue('amount', String(v), { shouldValidate: true })}
-                  className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 tabular-nums transition hover:bg-zinc-200 hover:text-zinc-950 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  className="shrink-0 rounded-[8px] bg-[var(--pocket-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--pocket-muted)] tabular-nums transition hover:bg-[#183B2D] hover:text-white dark:hover:bg-[#2F9B72]"
                 >
                   ¥{v}
                 </button>
@@ -381,10 +453,10 @@ export function QuickRecordModal({ accounts, categories }: Props) {
             </div>
           )}
 
-          {/* 分类选择网格（转账除外） */}
+          {/* 分类选择网格 */}
           {txType !== 'TRANSFER' && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-500">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--pocket-muted)]">
                 {txType === 'REFUND' ? '退款对应分类' : '分类'}
               </label>
               <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
@@ -395,10 +467,10 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                       key={cat.id}
                       type="button"
                       onClick={() => setValue('categoryId', cat.id)}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-medium transition active:scale-95 ${
+                      className={`flex items-center justify-center gap-1.5 rounded-[10px] border px-2 py-2 text-xs font-medium transition active:scale-[0.98] ${
                         active
-                          ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300'
+                          ? 'border-[#183B2D] bg-[#183B2D] text-white dark:border-[#2F9B72] dark:bg-[#2F9B72]'
+                          : 'border-[var(--pocket-border)] bg-[var(--pocket-surface)] text-[var(--pocket-text)] hover:border-[#183B2D]/40'
                       }`}
                     >
                       <span
@@ -416,17 +488,18 @@ export function QuickRecordModal({ accounts, categories }: Props) {
           {/* 账户与日期 */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-500">
+              <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">
                 {txType === 'TRANSFER' ? '转出账户' : '账户'}
               </label>
               <select
                 {...register('accountId')}
                 aria-label={txType === 'TRANSFER' ? '转出账户' : '账户'}
-                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3 py-2 text-sm text-[var(--pocket-text)] outline-none"
               >
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name}
+                    {acc.isLiability ? '（负债）' : ''}
                   </option>
                 ))}
               </select>
@@ -434,40 +507,47 @@ export function QuickRecordModal({ accounts, categories }: Props) {
 
             {txType === 'TRANSFER' ? (
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-500">转入账户</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">转入账户</label>
                 <select
                   {...register('toAccountId')}
                   aria-label="转入账户"
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3 py-2 text-sm text-[var(--pocket-text)] outline-none"
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.name}
+                      {acc.isLiability ? '（信用卡还款）' : ''}
                     </option>
                   ))}
                 </select>
               </div>
             ) : (
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-500">记账日期</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">记账日期</label>
                 <input
                   {...register('date')}
                   type="date"
                   aria-label="记账日期"
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3 py-2 text-sm text-[var(--pocket-text)] outline-none"
                 />
               </div>
             )}
           </div>
 
+          {isRepayingCard && (
+            <p className="rounded-[10px] bg-[#5D96D2]/12 px-3 py-2 text-xs text-[#5D96D2]">
+              已识别为「信用卡/负债还款」：将减少对应负债余额，绝不重复计入消费支出。
+            </p>
+          )}
+
           {txType === 'TRANSFER' && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-500">日期</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">日期</label>
               <input
                 {...register('date')}
                 type="date"
                 aria-label="记账日期"
-                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3 py-2 text-sm text-[var(--pocket-text)] outline-none"
               />
             </div>
           )}
@@ -475,13 +555,13 @@ export function QuickRecordModal({ accounts, categories }: Props) {
           {/* 备注 + 智能联想快捷胶囊 */}
           <div className="space-y-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-500">备注（选填）</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">备注（选填）</label>
               <input
                 {...register('note')}
                 type="text"
                 placeholder="例如：午饭、攀岩岩馆门票、地铁充值…"
                 aria-label="备注"
-                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3.5 py-2.5 text-sm text-[var(--pocket-text)] outline-none"
               />
             </div>
             {txType !== 'TRANSFER' && (
@@ -491,7 +571,7 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                     key={tip}
                     type="button"
                     onClick={() => setValue('note', tip)}
-                    className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-[11px] text-zinc-500 transition hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    className="rounded-[8px] border border-[var(--pocket-border)] bg-[var(--pocket-surface)] px-2.5 py-0.5 text-[11px] text-[var(--pocket-muted)] transition hover:border-[#183B2D]/40 hover:text-[var(--pocket-text)]"
                   >
                     {tip}
                   </button>
@@ -506,10 +586,10 @@ export function QuickRecordModal({ accounts, categories }: Props) {
               <button
                 type="button"
                 onClick={handleDelete}
-                className={`inline-flex items-center justify-center gap-1 rounded-2xl border px-3.5 py-2.5 text-sm font-semibold transition ${
+                className={`inline-flex items-center justify-center gap-1 rounded-[10px] border px-3.5 py-2.5 text-sm font-semibold transition ${
                   confirmDeleteStep
-                    ? 'border-rose-600 bg-rose-600 text-white'
-                    : 'border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50'
+                    ? 'border-[#D96B70] bg-[#D96B70] text-white'
+                    : 'border-[#D96B70]/40 text-[#D96B70] hover:bg-[#D96B70]/10'
                 }`}
               >
                 <Trash2 className="h-4 w-4" />
@@ -520,7 +600,7 @@ export function QuickRecordModal({ accounts, categories }: Props) {
                 type="submit"
                 disabled={isSubmitting}
                 onClick={() => setKeepOpenAfterSave(true)}
-                className="inline-flex items-center justify-center gap-1 rounded-2xl border border-zinc-200 px-3.5 py-3 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="inline-flex items-center justify-center gap-1 rounded-[10px] border border-[var(--pocket-border)] px-3.5 py-3 text-xs font-semibold text-[var(--pocket-text)] transition hover:bg-[var(--pocket-subtle)] disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 再记一笔
@@ -530,7 +610,7 @@ export function QuickRecordModal({ accounts, categories }: Props) {
               type="submit"
               disabled={isSubmitting}
               onClick={() => setKeepOpenAfterSave(false)}
-              className={`flex-1 rounded-2xl py-3 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-50 ${stage.cta}`}
+              className={`flex-1 rounded-[10px] py-3 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-50 ${stage.cta}`}
             >
               {isSubmitting ? '保存中…' : editingTx ? '保存修改' : '确认记账'}
             </button>

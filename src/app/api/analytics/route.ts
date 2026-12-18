@@ -65,6 +65,7 @@ export async function GET(request: Request) {
     spentYuan: Number((c.actualSpentCents / 100).toFixed(2)),
     remainingCents: c.remainingCents,
     usagePercent: Math.round(c.usageRatio * 1000) / 10,
+    warnLevel: c.warnLevel,
   }))
 
   // 4 & 5. 工资周期对比 & 储蓄变化趋势（最多近 6 个周期，按时间正序）
@@ -107,6 +108,7 @@ export async function GET(request: Request) {
 
     const startStr = utcDateToDateKey(c.startDate)
     const d = dayjs(startStr)
+    const surplusCents = income - netExpense - saved
     return {
       cycleId: c.id,
       label: `${d.month() + 1}月周期`,
@@ -117,6 +119,8 @@ export async function GET(request: Request) {
       expenseYuan: Number((netExpense / 100).toFixed(2)),
       savingsCents: saved,
       savingsYuan: Number((saved / 100).toFixed(2)),
+      surplusCents,
+      surplusYuan: Number((surplusCents / 100).toFixed(2)),
       cumulativeSavingsCents: runningCumulativeSavings,
       cumulativeSavingsYuan: Number((runningCumulativeSavings / 100).toFixed(2)),
       plannedSavingsYuan: Number((toNumberCents(c.plannedSavingsCents) / 100).toFixed(2)),

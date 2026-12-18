@@ -45,6 +45,42 @@ export const updateBudgetItemSchema = z.object({
   applyAsDefault: z.boolean().optional().default(false),
 })
 
+export const adjustBudgetSchema = z.object({
+  cycleId: z.string().uuid(),
+  fromCategoryId: z.string().uuid('请选择调出分类'),
+  toCategoryId: z.string().uuid('请选择调入分类'),
+  amountCents: z.number().int().positive('调配金额必须大于 0'),
+  reason: z.string().max(120).optional().default(''),
+})
+
+export const createReservationSchema = z.object({
+  cycleId: z.string().uuid(),
+  name: z.string().trim().min(1, '请输入预留名称').max(40),
+  purpose: z.string().max(120).optional().default(''),
+  amountCents: z.number().int().positive('预留金额必须大于 0'),
+})
+
+export const updateReservationSchema = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  purpose: z.string().max(120).optional(),
+  amountCents: z.number().int().positive().optional(),
+  status: z.enum(['ACTIVE', 'RELEASED', 'CANCELLED']).optional(),
+})
+
+export const createRecurringTemplateSchema = z.object({
+  name: z.string().trim().min(1, '请输入模板名称').max(40),
+  type: z.enum(['EXPENSE', 'INCOME', 'TRANSFER']).default('EXPENSE'),
+  amountCents: z.number().int().positive('金额必须大于 0'),
+  categoryId: z.string().uuid().nullable().optional(),
+  accountId: z.string().uuid('请选择账户'),
+  toAccountId: z.string().uuid().nullable().optional(),
+  dayOfMonth: z.number().int().min(1).max(28).default(1),
+  note: z.string().max(120).optional().default(''),
+  isActive: z.boolean().optional().default(true),
+})
+
+export const updateRecurringTemplateSchema = createRecurringTemplateSchema.partial()
+
 export const updateCycleSchema = z.object({
   plannedSavingsCents: z.number().int().nonnegative('计划储蓄不能为负').optional(),
   applyAsDefault: z.boolean().optional().default(false),
@@ -56,6 +92,9 @@ export const createSavingsGoalSchema = z.object({
   targetPerCycleCents: z.number().int().nonnegative('每周期目标不能为负'),
   targetTotalCents: z.number().int().positive().nullable().optional(),
   savingsAccountId: z.string().uuid().nullable().optional(),
+  deadline: dateKeySchema.nullable().optional(),
+  priority: z.number().int().min(1).max(3).optional().default(2),
+  status: z.enum(['ACTIVE', 'COMPLETED', 'PAUSED']).optional().default('ACTIVE'),
 })
 
 export const updateSavingsGoalSchema = createSavingsGoalSchema.partial().extend({
@@ -79,6 +118,9 @@ export const createRecurringBillSchema = z.object({
   accountId: z.string().uuid().nullable().optional(),
   amountCents: z.number().int().positive('金额必须大于 0'),
   dueDay: z.number().int().min(1).max(28),
+  remindDaysBefore: z.number().int().min(0).max(14).optional().default(3),
+  remindEnabled: z.boolean().optional().default(true),
+  note: z.string().max(120).optional().default(''),
   isActive: z.boolean().optional().default(true),
 })
 
@@ -100,6 +142,11 @@ export const updateSettingsSchema = z.object({
   plannedSavingsCents: z.number().int().nonnegative().optional(),
   currency: z.string().min(3).max(6).optional(),
   theme: z.enum(['light', 'dark']).optional(),
+  budgetWarnPct: z.number().int().min(30).max(95).optional(),
+  budgetAlertPct: z.number().int().min(50).max(100).optional(),
+  forecastMode: z.enum(['conservative', 'trend']).optional(),
+  heatMidRatio: z.number().min(0.5).max(3).optional(),
+  heatHighRatio: z.number().min(1).max(5).optional(),
 })
 
 export const createCategorySchema = z.object({
@@ -117,11 +164,12 @@ export const updateCategorySchema = createCategorySchema.partial().extend({
 
 export const createAccountSchema = z.object({
   name: z.string().trim().min(1, '请输入账户名称').max(30),
-  type: z.enum(['CASH', 'BANK', 'EWALLET', 'CREDIT', 'SAVINGS']).default('BANK'),
+  type: z.enum(['CASH', 'BANK', 'EWALLET', 'CREDIT', 'LOAN', 'SAVINGS']).default('BANK'),
   initialBalanceCents: z.number().int().default(0),
-  color: z.string().max(20).default('#18181b'),
+  color: z.string().max(20).default('#183B2D'),
   isDefault: z.boolean().optional().default(false),
   isSavings: z.boolean().optional().default(false),
+  isLiability: z.boolean().optional().default(false),
 })
 
 export const updateAccountSchema = createAccountSchema.partial().extend({

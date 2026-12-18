@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireAuthUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { dateKeyToUtcDate, utcDateToDateKey } from '@/lib/cycle'
 import { toNumberCents } from '@/lib/money'
 import { updateSavingsGoalSchema } from '@/lib/validators'
 
@@ -39,6 +40,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
               : null
             : undefined,
         savingsAccountId: d.savingsAccountId,
+        deadline:
+          d.deadline !== undefined ? (d.deadline ? dateKeyToUtcDate(d.deadline) : null) : undefined,
+        priority: d.priority,
+        status: d.status,
         isActive: d.isActive,
       },
     })
@@ -51,6 +56,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         targetTotalCents:
           updated.targetTotalCents !== null ? toNumberCents(updated.targetTotalCents) : null,
         savingsAccountId: updated.savingsAccountId,
+        deadline: updated.deadline ? utcDateToDateKey(updated.deadline) : null,
+        priority: updated.priority,
+        status: updated.status,
         isDefault: updated.isDefault,
         isActive: updated.isActive,
       },

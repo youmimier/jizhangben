@@ -31,6 +31,9 @@ export async function PATCH(
       ...(d.accountId !== undefined ? { accountId: d.accountId } : {}),
       ...(d.amountCents !== undefined ? { amountCents: BigInt(d.amountCents) } : {}),
       ...(d.dueDay !== undefined ? { dueDay: d.dueDay } : {}),
+      ...(d.remindDaysBefore !== undefined ? { remindDaysBefore: d.remindDaysBefore } : {}),
+      ...(d.remindEnabled !== undefined ? { remindEnabled: d.remindEnabled } : {}),
+      ...(d.note !== undefined ? { note: d.note } : {}),
       ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
     },
   })
@@ -41,6 +44,9 @@ export async function PATCH(
       name: updated.name,
       amountCents: toNumberCents(updated.amountCents),
       dueDay: updated.dueDay,
+      remindDaysBefore: updated.remindDaysBefore,
+      remindEnabled: updated.remindEnabled,
+      note: updated.note,
       isActive: updated.isActive,
     },
   })

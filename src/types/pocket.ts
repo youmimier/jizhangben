@@ -1,6 +1,8 @@
 export type TxType = 'EXPENSE' | 'INCOME' | 'TRANSFER' | 'REFUND' | 'SAVINGS_TRANSFER'
 export type BillStatus = 'PENDING' | 'PAID' | 'SKIPPED' | 'CANCELLED' | 'OVERDUE'
 export type IncomeStatus = 'PENDING' | 'PARTIAL' | 'RECEIVED' | 'CANCELLED'
+export type ReservationStatus = 'ACTIVE' | 'RELEASED' | 'CANCELLED'
+export type BudgetWarnLevel = 'none' | 'mild' | 'high' | 'over'
 
 export interface PocketUser {
   id: string
@@ -14,6 +16,11 @@ export interface PocketSettings {
   plannedSavingsCents: number
   currency: string
   theme: 'light' | 'dark' | string
+  budgetWarnPct: number
+  budgetAlertPct: number
+  forecastMode: 'conservative' | 'trend' | string
+  heatMidRatio: number
+  heatHighRatio: number
 }
 
 export interface CycleDTO {
@@ -42,10 +49,11 @@ export interface IncomePlanDTO {
 export interface AccountDTO {
   id: string
   name: string
-  type: 'CASH' | 'BANK' | 'EWALLET' | 'CREDIT' | 'SAVINGS'
+  type: 'CASH' | 'BANK' | 'EWALLET' | 'CREDIT' | 'LOAN' | 'SAVINGS'
   color: string
   isDefault: boolean
   isSavings: boolean
+  isLiability: boolean
   isActive?: boolean
   initialBalanceCents: number
   balanceCents?: number
@@ -71,10 +79,12 @@ export interface TransactionDTO {
   categoryId: string | null
   categoryName: string | null
   categoryColor: string | null
+  categoryGroup?: string | null
   accountId: string
   accountName: string
   toAccountId: string | null
   toAccountName: string | null
+  toAccountIsLiability?: boolean
   date: string
   occurredAt: string
   note: string
@@ -91,6 +101,7 @@ export interface CategoryProgressDTO {
   actualSpentCents: number
   remainingCents: number
   usageRatio: number
+  warnLevel: BudgetWarnLevel
 }
 
 export interface CycleSummaryDTO {
@@ -105,11 +116,21 @@ export interface CycleSummaryDTO {
   actualSavingsCents: number
   pendingSavingsCents: number
   unpaidBillsCents: number
+  activeReservedCents: number
   projectedRemainingNecessaryCents: number
   projectedCycleSurplusCents: number
+  conservativeSurplusCents: number
+  trendSurplusCents: number
   liquidCashBalanceCents: number
   totalSavingsAssetCents: number
+  totalAssetCents: number
+  totalLiabilityCents: number
+  netWorthCents: number
   disposableBalanceCents: number
+  remainingDaysInCycle: number
+  elapsedDaysInCycle: number
+  totalDaysInCycle: number
+  dailySafeSpendCents: number
   categoryProgress: CategoryProgressDTO[]
 }
 
@@ -126,6 +147,9 @@ export interface BillInstanceDTO {
   paidDate: string | null
   status: BillStatus
   transactionId: string | null
+  remindDaysBefore?: number
+  remindEnabled?: boolean
+  note?: string
 }
 
 export interface SavingsGoalDTO {
@@ -134,6 +158,9 @@ export interface SavingsGoalDTO {
   targetPerCycleCents: number
   targetTotalCents: number | null
   savingsAccountId: string | null
+  deadline: string | null
+  priority: number
+  status: string
   isDefault: boolean
   cumulativeCents: number
   cycleSavedCents: number
@@ -152,6 +179,52 @@ export interface SavingsRecordDTO {
   note: string
 }
 
+export interface BudgetAdjustmentDTO {
+  id: string
+  cycleId: string
+  fromCategoryId: string
+  fromCategoryName: string
+  fromCategoryColor: string
+  toCategoryId: string
+  toCategoryName: string
+  toCategoryColor: string
+  amountCents: number
+  reason: string
+  fromBeforeCents: number
+  fromAfterCents: number
+  toBeforeCents: number
+  toAfterCents: number
+  createdAt: string
+}
+
+export interface FundReservationDTO {
+  id: string
+  cycleId: string
+  name: string
+  purpose: string
+  amountCents: number
+  status: ReservationStatus
+  cancelledAt: string | null
+  createdAt: string
+}
+
+export interface RecurringTemplateDTO {
+  id: string
+  name: string
+  type: TxType
+  amountCents: number
+  categoryId: string | null
+  categoryName: string | null
+  categoryColor: string | null
+  accountId: string
+  accountName: string
+  toAccountId: string | null
+  toAccountName: string | null
+  dayOfMonth: number
+  note: string
+  isActive: boolean
+}
+
 export interface DashboardPayload {
   cycle: CycleDTO
   cycles: CycleDTO[]
@@ -161,12 +234,16 @@ export interface DashboardPayload {
   accounts: AccountDTO[]
   categories: CategoryDTO[]
   billInstances: BillInstanceDTO[]
+  budgetAdjustments: BudgetAdjustmentDTO[]
+  reservations: FundReservationDTO[]
+  recurringTemplates: RecurringTemplateDTO[]
   savings: {
     plannedPerCycleCents: number
     actualInCycleCents: number
     pendingInCycleCents: number
     cumulativeTotalCents: number
     completionRate: number
+    consecutiveCompletedCycles: number
     status: 'PENDING' | 'PARTIAL' | 'COMPLETED'
     goals: SavingsGoalDTO[]
     records: SavingsRecordDTO[]
@@ -201,6 +278,7 @@ export interface AnalyticsPayload {
     spentYuan: number
     remainingCents: number
     usagePercent: number
+    warnLevel: BudgetWarnLevel
   }>
   cycleComparison: Array<{
     cycleId: string
@@ -212,6 +290,8 @@ export interface AnalyticsPayload {
     expenseYuan: number
     savingsCents: number
     savingsYuan: number
+    surplusCents: number
+    surplusYuan: number
     cumulativeSavingsCents: number
     cumulativeSavingsYuan: number
     plannedSavingsYuan: number

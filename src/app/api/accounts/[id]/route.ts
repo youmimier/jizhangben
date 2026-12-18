@@ -22,8 +22,15 @@ export async function PATCH(
   }
 
   const d = parsed.data
+  const nextType = d.type ?? existing.type
+  const nextIsLiability =
+    d.isLiability !== undefined
+      ? d.isLiability
+      : d.type !== undefined
+        ? nextType === 'CREDIT' || nextType === 'LOAN'
+        : existing.isLiability
   const updated = await prisma.$transaction(async (tx) => {
-    if (d.isDefault) {
+    if (d.isDefault && !nextIsLiability) {
       await tx.account.updateMany({ where: { userId: user.id }, data: { isDefault: false } })
     }
     return tx.account.update({
@@ -33,8 +40,9 @@ export async function PATCH(
         ...(d.type !== undefined ? { type: d.type } : {}),
         ...(d.initialBalanceCents !== undefined ? { initialBalanceCents: BigInt(d.initialBalanceCents) } : {}),
         ...(d.color !== undefined ? { color: d.color } : {}),
-        ...(d.isDefault !== undefined ? { isDefault: d.isDefault } : {}),
-        ...(d.isSavings !== undefined ? { isSavings: d.isSavings } : {}),
+        ...(d.isDefault !== undefined ? { isDefault: !nextIsLiability && d.isDefault } : {}),
+        ...(d.isSavings !== undefined ? { isSavings: !nextIsLiability && d.isSavings } : {}),
+        isLiability: nextIsLiability,
         ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
       },
     })
@@ -49,6 +57,7 @@ export async function PATCH(
       color: updated.color,
       isDefault: updated.isDefault,
       isSavings: updated.isSavings,
+      isLiability: updated.isLiability,
       isActive: updated.isActive,
     },
   })

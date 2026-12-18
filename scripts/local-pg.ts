@@ -6,6 +6,48 @@ import path from 'node:path'
 const port = Number(process.env.PG_LOCAL_PORT || 54329)
 const dataDir = process.env.PG_LOCAL_DIR || path.resolve(process.cwd(), '.pocket-pgdata')
 
+async function applyMigrations(db: PGlite) {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS "_pocket_migrations" (
+      "name" TEXT PRIMARY KEY,
+      "applied_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `)
+
+  // 若旧版库已存在 users 表，则先登记 0001_init 避免重复建表报错
+  const usersExist = await db.query<{ exists: boolean }>(
+    `SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users') AS "exists";`,
+  )
+  if (usersExist.rows[0]?.exists) {
+    await db.query(
+      `INSERT INTO "_pocket_migrations" ("name") VALUES ('0001_init') ON CONFLICT ("name") DO NOTHING;`,
+    )
+  }
+
+  const appliedRes = await db.query<{ name: string }>(`SELECT "name" FROM "_pocket_migrations";`)
+  const applied = new Set(appliedRes.rows.map((r) => r.name))
+
+  const migrationsDir = path.resolve(process.cwd(), 'prisma/migrations')
+  const entries = fs
+    .readdirSync(migrationsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort()
+
+  for (const name of entries) {
+    if (applied.has(name)) continue
+    const sqlPath = path.join(migrationsDir, name, 'migration.sql')
+    if (!fs.existsSync(sqlPath)) continue
+    const sql = fs.readFileSync(sqlPath, 'utf8')
+    await db.exec(sql)
+    await db.query(
+      `INSERT INTO "_pocket_migrations" ("name") VALUES ($1) ON CONFLICT ("name") DO NOTHING;`,
+      [name],
+    )
+    console.log(`Applied PostgreSQL migration: ${name}`)
+  }
+}
+
 async function main() {
   const db = new PGlite(dataDir)
   await db.waitReady
@@ -36,12 +78,10 @@ async function main() {
       msg: Uint8Array,
       opts?: { onRawData?: (data: Uint8Array) => void },
     ) => {
-      // PostgreSQL v3.0 StartupMessage: [len:4][0x00,0x03,0x00,0x00]
       if (msg.length >= 8 && msg[4] === 0 && msg[5] === 3 && msg[6] === 0 && msg[7] === 0) {
         opts?.onRawData?.(new Uint8Array(startupResponse))
         return
       }
-      // Terminate ('X')
       if (msg.length >= 1 && msg[0] === 0x58) {
         return
       }
@@ -50,16 +90,7 @@ async function main() {
     }
   }
 
-  // 首次启动自动执行官方 Prisma PostgreSQL 迁移脚本，建立全部 12 张业务表
-  const check = await db.query<{ exists: boolean }>(
-    `SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users') AS "exists";`,
-  )
-  if (!check.rows[0]?.exists) {
-    const sqlPath = path.resolve(process.cwd(), 'prisma/migrations/0001_init/migration.sql')
-    const sql = fs.readFileSync(sqlPath, 'utf8')
-    await db.exec(sql)
-    console.log('Initialized 12 PostgreSQL tables from prisma/migrations/0001_init/migration.sql')
-  }
+  await applyMigrations(db)
 
   const server = new PGLiteSocketServer({
     db,
@@ -70,7 +101,7 @@ async function main() {
 
   await server.start()
   console.log(
-    `Pocket local PostgreSQL ready at postgresql://postgres:postgres@127.0.0.1:${port}/pocket?sslmode=disable&connection_limit=1`,
+    `Pocket local PostgreSQL 已就绪: postgresql://postgres:postgres@127.0.0.1:${port}/pocket?sslmode=disable&connection_limit=1`,
   )
 
   const shutdown = async () => {

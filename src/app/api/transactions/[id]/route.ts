@@ -30,6 +30,31 @@ export async function PATCH(
     }
 
     const d = parsed.data
+    const nextType = d.type ?? existing.type
+    const nextRefundOfId = d.refundOfId !== undefined ? d.refundOfId : existing.refundOfId
+    const nextAmountCents = d.amountCents ?? toNumberCents(existing.amountCents)
+
+    if (nextType === 'REFUND' && nextRefundOfId) {
+      const orig = await prisma.transaction.findFirst({
+        where: { id: nextRefundOfId, userId: user.id, type: 'EXPENSE' },
+      })
+      if (orig) {
+        const otherRefunds = await prisma.transaction.findMany({
+          where: { userId: user.id, type: 'REFUND', refundOfId: orig.id, id: { not: existing.id } },
+          select: { amountCents: true },
+        })
+        const alreadyRefunded = otherRefunds.reduce((s, r) => s + toNumberCents(r.amountCents), 0)
+        const origAmount = toNumberCents(orig.amountCents)
+        if (alreadyRefunded + nextAmountCents > origAmount) {
+          const remaining = Math.max(0, origAmount - alreadyRefunded)
+          return NextResponse.json(
+            { error: `退款累计金额不能超过原消费金额，最多可退 ¥${(remaining / 100).toFixed(2)}` },
+            { status: 400 },
+          )
+        }
+      }
+    }
+
     let cycleId = existing.cycleId
     if (d.date) {
       const cycle = await ensureCycleForDate(user.id, d.date)

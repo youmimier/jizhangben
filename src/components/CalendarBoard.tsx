@@ -1,160 +1,322 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import { buildMonthCalendarGrid } from '@/lib/cycle'
 import { formatCNY } from '@/lib/money'
 import type { BillInstanceDTO, CycleDTO, TransactionDTO } from '@/types/pocket'
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
-
-interface Props {
-  monthKey: string
-  selectedDate: string
+interface CalendarBoardProps {
+  month: string // YYYY-MM
+  selectedDate: string // YYYY-MM-DD
   cycle: CycleDTO
   dailyExpenses: Record<string, number>
   transactions?: TransactionDTO[]
+  cycleTransactions?: TransactionDTO[]
   billInstances?: BillInstanceDTO[]
-  onChangeMonth: (monthKey: string) => void
+  heatMidRatio?: number
+  heatHighRatio?: number
+  onChangeMonth: (nextMonth: string) => void
   onSelectDate: (dateKey: string) => void
-  onQuickAddDate?: (dateKey: string) => void
+  onQuickAddForDate?: (dateKey: string) => void
 }
 
-/**
- * Pocket 旗舰级月度消费热力大日历（PRD 第 5.1 & 5.2 节）：
- * - 完整自然月展示，占据首页核心视觉面积
- * - 每天仅显示有效支出总额（收入/储蓄不计入支出金额），无消费日期绝不显示 ¥0
- * - 消费热力色阶 + 固定账单到期徽章 + 收入/储蓄微圆点 + 悬浮快捷「+」记当天
- */
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+
+type CalendarMode = 'month' | 'cycle'
+type SpendGroupFilter = 'ALL' | 'FIXED' | 'FLEXIBLE' | 'HOBBY'
+
+const GROUP_FILTERS: Array<{ key: SpendGroupFilter; label: string }> = [
+  { key: 'ALL', label: '全部支出' },
+  { key: 'FIXED', label: '固定支出' },
+  { key: 'FLEXIBLE', label: '弹性消费' },
+  { key: 'HOBBY', label: '兴趣消费' },
+]
+
+function formatCompactYuan(cents: number, isMobile = false): string {
+  const yuan = cents / 100
+  const hasDec = cents % 100 !== 0
+  if (isMobile) {
+    return `¥${hasDec ? Number(yuan.toFixed(1)) : Math.round(yuan)}`
+  }
+  return `¥${yuan.toLocaleString('zh-CN', {
+    minimumFractionDigits: hasDec ? 2 : 0,
+    maximumFractionDigits: hasDec ? 2 : 0,
+  })}`
+}
+
 export function CalendarBoard({
-  monthKey,
+  month,
   selectedDate,
   cycle,
   dailyExpenses,
   transactions = [],
+  cycleTransactions = [],
   billInstances = [],
+  heatMidRatio = 1.2,
+  heatHighRatio = 2.0,
   onChangeMonth,
   onSelectDate,
-  onQuickAddDate,
-}: Props) {
-  const cells = useMemo(
-    () =>
-      buildMonthCalendarGrid(monthKey, {
-        startDate: cycle.startDate,
-        endDate: cycle.endDate,
-      }),
-    [monthKey, cycle.startDate, cycle.endDate],
-  )
+  onQuickAddForDate,
+}: CalendarBoardProps) {
+  const [mode, setMode] = useState<CalendarMode>('month')
+  const [groupFilter, setGroupFilter] = useState<SpendGroupFilter>('ALL')
 
-  // 计算当月有效消费统计与热力分档基准
-  const monthStats = useMemo(() => {
-    let totalCents = 0
-    let activeDays = 0
-    let maxDayCents = 0
-    for (const c of cells) {
-      if (!c.inCurrentMonth) continue
-      const v = dailyExpenses[c.dateKey] ?? 0
-      if (v > 0) {
-        totalCents += v
-        activeDays += 1
-        if (v > maxDayCents) maxDayCents = v
+  const todayKey = dayjs().format('YYYY-MM-DD')
+  const monthStart = dayjs(`${month}-01`)
+
+  // 按模式生成周对齐日历格（自然月 或 工资周期）
+  const cells = useMemo(() => {
+    if (mode === 'cycle') {
+      const cStart = dayjs(cycle.startDate)
+      const cEnd = dayjs(cycle.endDate)
+      const leading = (cStart.day() + 6) % 7
+      const trailing = (7 - ((cEnd.day() + 6) % 7) - 1) % 7
+      const gridStart = cStart.subtract(leading, 'day')
+      const gridEnd = cEnd.add(trailing, 'day')
+      const totalCells = gridEnd.diff(gridStart, 'day') + 1
+
+      return Array.from({ length: totalCells }, (_, idx) => {
+        const d = gridStart.add(idx, 'day')
+        const key = d.format('YYYY-MM-DD')
+        const inActiveCycle = key >= cycle.startDate && key <= cycle.endDate
+        return {
+          dateKey: key,
+          dayOfMonth: d.date(),
+          monthPrefix: d.date() === 1 || idx === leading ? `${d.month() + 1}月` : '',
+          inScope: inActiveCycle,
+          inActiveCycle,
+          isToday: key === todayKey,
+        }
+      })
+    }
+
+    const firstWeekdayOffset = (monthStart.day() + 6) % 7
+    const daysInMonth = monthStart.daysInMonth()
+    const totalCells = Math.ceil((firstWeekdayOffset + daysInMonth) / 7) * 7
+    const gridStart = monthStart.subtract(firstWeekdayOffset, 'day')
+
+    return Array.from({ length: totalCells }, (_, idx) => {
+      const d = gridStart.add(idx, 'day')
+      const key = d.format('YYYY-MM-DD')
+      return {
+        dateKey: key,
+        dayOfMonth: d.date(),
+        monthPrefix: '',
+        inScope: d.format('YYYY-MM') === month,
+        inActiveCycle: key >= cycle.startDate && key <= cycle.endDate,
+        isToday: key === todayKey,
+      }
+    })
+  }, [mode, month, monthStart, cycle.startDate, cycle.endDate, todayKey])
+
+  // 合并可用流水用于消费类型筛选与微标
+  const sourceTxs = useMemo(() => {
+    if (mode === 'cycle') return cycleTransactions.length ? cycleTransactions : transactions
+    return transactions
+  }, [mode, transactions, cycleTransactions])
+
+  // 依据消费类型筛选动态计算每日有效支出总额（绝不混入收入/转账/储蓄）
+  const effectiveDailyExpenses = useMemo(() => {
+    if (groupFilter === 'ALL' && mode === 'month') {
+      return dailyExpenses
+    }
+    const map: Record<string, number> = {}
+    for (const tx of sourceTxs) {
+      if (tx.type !== 'EXPENSE' && tx.type !== 'REFUND') continue
+      if (groupFilter !== 'ALL') {
+        const grp = tx.categoryGroup || 'FLEXIBLE'
+        if (groupFilter === 'FIXED' && grp !== 'FIXED') continue
+        if (groupFilter === 'FLEXIBLE' && grp !== 'FLEXIBLE' && grp !== 'GENERAL') continue
+        if (groupFilter === 'HOBBY' && grp !== 'HOBBY') continue
+      }
+      if (tx.type === 'EXPENSE') {
+        map[tx.date] = (map[tx.date] ?? 0) + tx.amountCents
+      } else if (tx.type === 'REFUND') {
+        map[tx.date] = Math.max(0, (map[tx.date] ?? 0) - tx.amountCents)
       }
     }
-    const avgActiveCents = activeDays > 0 ? Math.round(totalCents / activeDays) : 0
-    return { totalCents, activeDays, avgActiveCents, maxDayCents }
-  }, [cells, dailyExpenses])
+    return map
+  }, [groupFilter, mode, dailyExpenses, sourceTxs])
 
-  // 按日期索引收入/储蓄微标记与待付固定账单到期日
+  // 每日附加元信息（收入点、储蓄点、待付账单徽标）
   const metaByDate = useMemo(() => {
-    const map = new Map<string, { hasIncome: boolean; hasSavings: boolean; bills: BillInstanceDTO[] }>()
-    const ensure = (d: string) => {
-      let item = map.get(d)
+    const map = new Map<string, { hasIncome: boolean; hasSavings: boolean; pendingBillName: string | null }>()
+    const ensure = (date: string) => {
+      let item = map.get(date)
       if (!item) {
-        item = { hasIncome: false, hasSavings: false, bills: [] }
-        map.set(d, item)
+        item = { hasIncome: false, hasSavings: false, pendingBillName: null }
+        map.set(date, item)
       }
       return item
     }
-    for (const tx of transactions) {
+    for (const tx of sourceTxs) {
       if (tx.type === 'INCOME') ensure(tx.date).hasIncome = true
       if (tx.type === 'SAVINGS_TRANSFER') ensure(tx.date).hasSavings = true
     }
     for (const bill of billInstances) {
       if (bill.status === 'PENDING' || bill.status === 'OVERDUE') {
-        ensure(bill.dueDate).bills.push(bill)
+        ensure(bill.dueDate).pendingBillName = bill.name
       }
     }
     return map
-  }, [transactions, billInstances])
+  }, [sourceTxs, billInstances])
 
-  const currentMonthDate = dayjs(`${monthKey}-01`)
-  const monthLabel = `${currentMonthDate.year()}年${currentMonthDate.month() + 1}月`
-  const todayStr = dayjs().format('YYYY-MM-DD')
+  // 4 项日历统计指标：累计支出 / 消费天数 / 消费日均 / 最高消费日
+  const scopeStats = useMemo(() => {
+    let totalCents = 0
+    let spendDays = 0
+    let peakDate = ''
+    let peakCents = 0
 
-  function heatClasses(spentCents: number): string {
-    if (spentCents <= 0) return ''
-    const base = Math.max(monthStats.avgActiveCents, 10000) // 至少 ¥100 起步才标高亮
-    if (spentCents >= base * 1.8) {
-      return 'bg-rose-50/70 border-rose-200/80 dark:bg-rose-950/25 dark:border-rose-900/50'
+    for (const c of cells) {
+      if (!c.inScope) continue
+      const v = effectiveDailyExpenses[c.dateKey] ?? 0
+      if (v > 0) {
+        totalCents += v
+        spendDays += 1
+        if (v > peakCents) {
+          peakCents = v
+          peakDate = c.dateKey
+        }
+      }
     }
-    if (spentCents >= base * 0.9) {
-      return 'bg-amber-50/60 border-amber-200/75 dark:bg-amber-950/20 dark:border-amber-900/40'
+    const avgPerSpendDay = spendDays > 0 ? Math.round(totalCents / spendDays) : 0
+    return { totalCents, spendDays, avgPerSpendDay, peakDate, peakCents }
+  }, [cells, effectiveDailyExpenses])
+
+  // 可配置 3 档热力底色（Pocket 1.1 克制浅绿 / 浅琥珀 / 浅红）
+  function heatClasses(cents: number): string {
+    if (cents <= 0) return ''
+    const avg = Math.max(scopeStats.avgPerSpendDay, 5000)
+    if (cents >= avg * heatHighRatio) {
+      return 'bg-[#D96B70]/12 border-[#D96B70]/35 dark:bg-[#D96B70]/18 dark:border-[#D96B70]/35'
     }
-    return 'bg-emerald-50/45 border-emerald-200/60 dark:bg-emerald-950/15 dark:border-emerald-900/35'
+    if (cents >= avg * heatMidRatio) {
+      return 'bg-[#D8A64C]/12 border-[#D8A64C]/35 dark:bg-[#D8A64C]/18 dark:border-[#D8A64C]/35'
+    }
+    return 'bg-[#2F9B72]/8 border-[#2F9B72]/25 dark:bg-[#2F9B72]/14 dark:border-[#2F9B72]/28'
   }
 
   return (
     <section
       aria-label="月度消费大日历"
-      className="rounded-3xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900/95"
+      className="pocket-card-lg p-4 shadow-xs sm:p-6"
     >
-      {/* 日历头部 + 本月消费汇总条 */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          <h2 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-white">
-            {monthLabel}
+      {/* 日历头部：标题 + 模式切换 + 月份控制 */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-2.5">
+          <h2 className="text-xl font-bold tracking-tight text-[var(--pocket-text)] sm:text-2xl">
+            {mode === 'month' ? monthStart.format('YYYY年M月') : `${cycle.label} 工资周期`}
           </h2>
-          <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-            工资周期 {cycle.displayRange}
+          <span className="rounded-[8px] bg-[var(--pocket-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--pocket-muted)]">
+            {cycle.displayRange}
           </span>
-          {monthStats.totalCents > 0 && (
-            <span className="hidden items-center gap-2 text-xs text-zinc-500 tabular-nums md:inline-flex">
-              <span>
-                本月支出 <strong className="text-zinc-900 dark:text-zinc-100">{formatCNY(monthStats.totalCents, { compact: true })}</strong>
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span>{monthStats.activeDays} 天有消费</span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span>消费日均 {formatCNY(monthStats.avgActiveCents, { compact: true })}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 自然月 / 工资周期 显示模式切换 */}
+          <div className="inline-flex rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] p-0.5 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setMode('month')}
+              className={`rounded-[8px] px-2.5 py-1 transition ${
+                mode === 'month'
+                  ? 'bg-[var(--pocket-surface)] text-[var(--pocket-text)] shadow-xs'
+                  : 'text-[var(--pocket-muted)]'
+              }`}
+            >
+              自然月
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('cycle')}
+              className={`rounded-[8px] px-2.5 py-1 transition ${
+                mode === 'cycle'
+                  ? 'bg-[var(--pocket-surface)] text-[var(--pocket-text)] shadow-xs'
+                  : 'text-[var(--pocket-muted)]'
+              }`}
+            >
+              工资周期
+            </button>
+          </div>
+
+          {mode === 'month' && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMonth(dayjs().format('YYYY-MM'))
+                  onSelectDate(todayKey)
+                }}
+                className="rounded-[10px] border border-[var(--pocket-border)] px-3 py-1.5 text-xs font-medium text-[var(--pocket-text)] transition hover:bg-[var(--pocket-subtle)]"
+              >
+                今天
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMonth(monthStart.subtract(1, 'month').format('YYYY-MM'))}
+                aria-label="上个月"
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[var(--pocket-border)] text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-subtle)] hover:text-[var(--pocket-text)]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMonth(monthStart.add(1, 'month').format('YYYY-MM'))}
+                aria-label="下个月"
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[var(--pocket-border)] text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-subtle)] hover:text-[var(--pocket-text)]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 日历 4 项统计 + 消费类型筛选 */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--pocket-border)] pb-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--pocket-muted)] tabular-nums">
+          <span>
+            {mode === 'month' ? '本月支出' : '周期支出'}{' '}
+            <strong className="font-semibold text-[var(--pocket-text)]">
+              {formatCNY(scopeStats.totalCents)}
+            </strong>
+          </span>
+          <span>
+            消费天数 <strong className="font-semibold text-[var(--pocket-text)]">{scopeStats.spendDays}</strong> 天
+          </span>
+          <span>
+            消费日均{' '}
+            <strong className="font-semibold text-[var(--pocket-text)]">
+              {formatCNY(scopeStats.avgPerSpendDay)}
+            </strong>
+          </span>
+          {scopeStats.peakDate && (
+            <span className="hidden sm:inline">
+              最高消费日{' '}
+              <strong className="font-semibold text-[#D96B70]">
+                {dayjs(scopeStats.peakDate).format('M/D')} ({formatCNY(scopeStats.peakCents, { compact: true })})
+              </strong>
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onSelectDate(todayStr)}
-            className="rounded-full border border-zinc-200 px-3 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            今天
-          </button>
-          <button
-            type="button"
-            aria-label="上个月"
-            onClick={() => onChangeMonth(currentMonthDate.subtract(1, 'month').format('YYYY-MM'))}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="下个月"
-            onClick={() => onChangeMonth(currentMonthDate.add(1, 'month').format('YYYY-MM'))}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+        <div className="flex flex-wrap items-center gap-1">
+          {GROUP_FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setGroupFilter(f.key)}
+              className={`rounded-[8px] px-2.5 py-1 text-[11px] font-medium transition ${
+                groupFilter === f.key
+                  ? 'bg-[#183B2D] text-white dark:bg-[#2F9B72]'
+                  : 'bg-[var(--pocket-subtle)] text-[var(--pocket-muted)] hover:text-[var(--pocket-text)]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -164,7 +326,7 @@ export function CalendarBoard({
           <div
             key={w}
             className={`py-1 text-xs font-medium ${
-              idx >= 5 ? 'text-zinc-500 dark:text-zinc-400' : 'text-zinc-400 dark:text-zinc-500'
+              idx >= 5 ? 'text-[var(--pocket-text)]/70' : 'text-[var(--pocket-muted)]'
             }`}
           >
             周{w}
@@ -175,7 +337,7 @@ export function CalendarBoard({
       {/* 日历网格 */}
       <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
         {cells.map((cell) => {
-          const spentCents = dailyExpenses[cell.dateKey] ?? 0
+          const spentCents = effectiveDailyExpenses[cell.dateKey] ?? 0
           const isSelected = cell.dateKey === selectedDate
           const hasSpend = spentCents > 0
           const dayMeta = metaByDate.get(cell.dateKey)
@@ -194,37 +356,40 @@ export function CalendarBoard({
                   onSelectDate(cell.dateKey)
                 }
               }}
-              className={`group relative flex min-h-[70px] cursor-pointer flex-col justify-between overflow-hidden rounded-xl border p-1.5 text-left transition duration-150 sm:min-h-[92px] sm:rounded-2xl sm:p-2.5 ${
+              className={`group relative flex min-h-[70px] cursor-pointer flex-col justify-between overflow-hidden rounded-[12px] border p-1.5 text-left transition duration-150 sm:min-h-[92px] sm:rounded-[14px] sm:p-2.5 ${
                 isSelected
-                  ? 'border-zinc-950 bg-zinc-950/[0.04] ring-2 ring-zinc-950/15 dark:border-white dark:bg-white/[0.07] dark:ring-white/20'
+                  ? 'border-[#183B2D] bg-[#183B2D]/[0.05] ring-2 ring-[#183B2D]/15 dark:border-[#45B88B] dark:bg-[#2F9B72]/[0.12] dark:ring-[#45B88B]/20'
                   : heat
-                    ? `${heat} hover:border-zinc-400 dark:hover:border-zinc-500`
+                    ? `${heat} hover:border-[#183B2D]/40`
                     : cell.inActiveCycle
-                      ? 'border-zinc-200/75 bg-white hover:border-zinc-400 hover:bg-zinc-50/50 dark:border-zinc-800 dark:bg-zinc-900/90 dark:hover:border-zinc-600'
-                      : 'border-transparent bg-zinc-50/80 hover:border-zinc-200 dark:bg-zinc-950/40 dark:hover:border-zinc-800'
-              } ${!cell.inCurrentMonth ? 'opacity-40' : ''}`}
+                      ? 'border-[var(--pocket-border)] bg-[var(--pocket-surface)] hover:border-[#183B2D]/35 hover:bg-[var(--pocket-subtle)]/50'
+                      : 'border-transparent bg-[var(--pocket-subtle)]/60 hover:border-[var(--pocket-border)]'
+              } ${!cell.inScope ? 'opacity-40' : ''}`}
             >
-              {/* 顶部行：日期 + 发薪/到期账单微标 + 悬浮快捷记当天 */}
+              {/* 顶部行 */}
               <div className="flex items-start justify-between gap-0.5 sm:gap-1">
                 <div className="flex items-center gap-0.5 sm:gap-1">
                   <span
                     className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums sm:h-6 sm:w-6 sm:text-sm ${
                       cell.isToday
-                        ? 'bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950'
-                        : 'text-zinc-800 dark:text-zinc-200'
+                        ? 'bg-[#183B2D] text-white shadow-xs dark:bg-[#2F9B72]'
+                        : 'text-[var(--pocket-text)]'
                     }`}
                   >
                     {cell.dayOfMonth}
                   </span>
-
-                  {/* 收入 / 储蓄 微圆点 */}
+                  {cell.monthPrefix && (
+                    <span className="hidden text-[10px] font-medium text-[var(--pocket-muted)] sm:inline">
+                      {cell.monthPrefix}
+                    </span>
+                  )}
                   {dayMeta && (dayMeta.hasIncome || dayMeta.hasSavings) && (
                     <span className="flex items-center gap-0.5" aria-hidden="true">
                       {dayMeta.hasIncome && (
-                        <span className="h-1 w-1 rounded-full bg-emerald-500 sm:h-1.5 sm:w-1.5" title="有收入" />
+                        <span className="h-1 w-1 rounded-full bg-[#2F9B72] sm:h-1.5 sm:w-1.5" title="有收入" />
                       )}
                       {dayMeta.hasSavings && (
-                        <span className="h-1 w-1 rounded-full bg-sky-500 sm:h-1.5 sm:w-1.5" title="有储蓄" />
+                        <span className="h-1 w-1 rounded-full bg-[#5D96D2] sm:h-1.5 sm:w-1.5" title="有储蓄" />
                       )}
                     </span>
                   )}
@@ -232,28 +397,25 @@ export function CalendarBoard({
 
                 <div className="flex items-center gap-1">
                   {cell.dateKey === cycle.startDate && (
-                    <span className="hidden rounded-md bg-emerald-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 sm:inline dark:bg-emerald-950/70 dark:text-emerald-300">
+                    <span className="hidden rounded-[6px] bg-[#2F9B72]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#2F9B72] sm:inline">
                       发薪
                     </span>
                   )}
-                  {dayMeta?.bills && dayMeta.bills.length > 0 && (
-                    <span
-                      title={`待付账单：${dayMeta.bills.map((b) => b.name).join('、')}`}
-                      className="hidden max-w-[56px] truncate rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 sm:inline dark:bg-amber-950/70 dark:text-amber-300"
-                    >
-                      {dayMeta.bills[0].name}
+                  {dayMeta?.pendingBillName && cell.dateKey !== cycle.startDate && (
+                    <span className="hidden max-w-[56px] truncate rounded-[6px] bg-[#D8A64C]/18 px-1.5 py-0.5 text-[10px] font-medium text-[#B48224] sm:inline dark:text-[#E5B763]">
+                      {dayMeta.pendingBillName}
                     </span>
                   )}
-                  {onQuickAddDate && (
+                  {onQuickAddForDate && (
                     <button
                       type="button"
-                      aria-label={`快速记 ${cell.dateKey}`}
-                      title="记这一天"
+                      title={`新增 ${cell.dateKey} 账单`}
+                      aria-label={`新增 ${cell.dateKey} 账单`}
                       onClick={(e) => {
                         e.stopPropagation()
-                        onQuickAddDate(cell.dateKey)
+                        onQuickAddForDate(cell.dateKey)
                       }}
-                      className="hidden h-5 w-5 items-center justify-center rounded-full bg-zinc-900/5 text-zinc-500 opacity-0 transition group-hover:opacity-100 hover:bg-zinc-950 hover:text-white sm:flex dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white dark:hover:text-zinc-950"
+                      className="hidden h-5 w-5 items-center justify-center rounded-[6px] bg-[#183B2D] text-white opacity-0 transition group-hover:opacity-100 sm:inline-flex dark:bg-[#2F9B72]"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -261,20 +423,18 @@ export function CalendarBoard({
                 </div>
               </div>
 
-              {/* 底部行：仅在有消费时显示当日支出总额，绝不显示 ¥0 */}
-              <div className="mt-auto pt-1">
+              {/* 底部金额：无消费日期绝不显示 ¥0 */}
+              <div className="mt-1.5 min-h-[18px]">
                 {hasSpend ? (
                   <>
-                    <p className="truncate text-[10px] font-semibold tracking-tighter text-zinc-950 tabular-nums sm:hidden dark:text-zinc-100">
-                      ¥{spentCents % 100 === 0 ? Math.round(spentCents / 100) : (spentCents / 100).toFixed(1)}
-                    </p>
-                    <p className="hidden truncate text-sm font-bold text-zinc-950 tabular-nums sm:block dark:text-zinc-100">
-                      {formatCNY(spentCents, { compact: true })}
-                    </p>
+                    <span className="hidden truncate text-[13px] font-semibold tracking-tight text-[var(--pocket-text)] tabular-nums sm:block">
+                      {formatCompactYuan(spentCents, false)}
+                    </span>
+                    <span className="block truncate text-[10px] font-semibold tracking-tighter text-[var(--pocket-text)] tabular-nums sm:hidden">
+                      {formatCompactYuan(spentCents, true)}
+                    </span>
                   </>
-                ) : (
-                  <span className="block h-4" aria-hidden="true" />
-                )}
+                ) : null}
               </div>
             </div>
           )
@@ -282,22 +442,26 @@ export function CalendarBoard({
       </div>
 
       {/* 底部图例 */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 text-[11px] text-zinc-400 dark:border-zinc-800/80">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--pocket-muted)]">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#2F9B72]" />
             收入
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-sky-500" />
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#5D96D2]" />
             储蓄
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-amber-300 bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60" />
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-[4px] border border-[#2F9B72]/35 bg-[#2F9B72]/15" />
+            常规消费
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-[4px] border border-[#D8A64C]/40 bg-[#D8A64C]/18" />
             中高消费
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-rose-300 bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60" />
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-[4px] border border-[#D96B70]/40 bg-[#D96B70]/18" />
             高消费日
           </span>
         </div>

@@ -17,7 +17,14 @@ enum AccountType {
   BANK
   EWALLET
   CREDIT
+  LOAN
   SAVINGS
+}
+
+enum ReservationStatus {
+  ACTIVE
+  RELEASED
+  CANCELLED
 }
 
 enum CategoryType {
@@ -73,8 +80,11 @@ model User {
   budgetItems    BudgetItem[]
   recurringBills RecurringBill[]
   billInstances  BillInstance[]
-  savingsGoals   SavingsGoal[]
-  savingsRecords SavingsRecord[]
+  savingsGoals       SavingsGoal[]
+  savingsRecords     SavingsRecord[]
+  budgetAdjustments  BudgetAdjustment[]
+  fundReservations   FundReservation[]
+  recurringTemplates RecurringTemplate[]
 
   @@map("users")
 }
@@ -87,6 +97,11 @@ model UserSetting {
   plannedSavingsCents        BigInt   @default(88000) @map("planned_savings_cents")
   currency                   String   @default("CNY")
   theme                      String   @default("light")
+  budgetWarnPct              Int      @default(70) @map("budget_warn_pct")
+  budgetAlertPct             Int      @default(90) @map("budget_alert_pct")
+  forecastMode               String   @default("conservative") @map("forecast_mode")
+  heatMidRatio               Float    @default(1.2) @map("heat_mid_ratio")
+  heatHighRatio              Float    @default(2.0) @map("heat_high_ratio")
   createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -104,6 +119,7 @@ model Account {
   color               String      @default("#18181b")
   isDefault           Boolean     @default(false) @map("is_default")
   isSavings           Boolean     @default(false) @map("is_savings")
+  isLiability         Boolean     @default(false) @map("is_liability")
   isActive            Boolean     @default(true) @map("is_active")
   createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -114,8 +130,10 @@ model Account {
   incomePlans      IncomePlan[]
   recurringBills   RecurringBill[]
   savingsGoals     SavingsGoal[]
-  savingsFrom      SavingsRecord[] @relation("SavingsFromAccount")
-  savingsTo        SavingsRecord[] @relation("SavingsToAccount")
+  savingsFrom        SavingsRecord[]     @relation("SavingsFromAccount")
+  savingsTo          SavingsRecord[]     @relation("SavingsToAccount")
+  recurringTemplates RecurringTemplate[] @relation("TplAccount")
+  toTemplates        RecurringTemplate[] @relation("TplToAccount")
 
   @@index([userId])
   @@map("accounts")
@@ -138,8 +156,11 @@ model Category {
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   transactions   Transaction[]
   budgetItems    BudgetItem[]
-  recurringBills RecurringBill[]
-  billInstances  BillInstance[]
+  recurringBills     RecurringBill[]
+  billInstances      BillInstance[]
+  adjustmentsFrom    BudgetAdjustment[]  @relation("AdjFromCategory")
+  adjustmentsTo      BudgetAdjustment[]  @relation("AdjToCategory")
+  recurringTemplates RecurringTemplate[]
 
   @@index([userId, type])
   @@map("categories")
@@ -161,8 +182,10 @@ model BudgetCycle {
   incomePlan     IncomePlan?
   transactions   Transaction[]
   budgetItems    BudgetItem[]
-  billInstances  BillInstance[]
-  savingsRecords SavingsRecord[]
+  billInstances     BillInstance[]
+  savingsRecords    SavingsRecord[]
+  budgetAdjustments BudgetAdjustment[]
+  fundReservations  FundReservation[]
 
   @@unique([userId, startDate])
   @@index([userId, startDate, endDate])
@@ -248,8 +271,11 @@ model RecurringBill {
   categoryId  String   @map("category_id") @db.Uuid
   accountId   String?  @map("account_id") @db.Uuid
   amountCents BigInt   @map("amount_cents")
-  dueDay      Int      @default(10) @map("due_day")
-  isActive    Boolean  @default(true) @map("is_active")
+  dueDay           Int      @default(10) @map("due_day")
+  remindDaysBefore Int      @default(3) @map("remind_days_before")
+  remindEnabled    Boolean  @default(true) @map("remind_enabled")
+  note             String   @default("")
+  isActive         Boolean  @default(true) @map("is_active")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -294,9 +320,12 @@ model SavingsGoal {
   userId              String   @map("user_id") @db.Uuid
   name                String
   targetPerCycleCents BigInt   @default(88000) @map("target_per_cycle_cents")
-  targetTotalCents    BigInt?  @map("target_total_cents")
-  savingsAccountId    String?  @map("savings_account_id") @db.Uuid
-  isDefault           Boolean  @default(false) @map("is_default")
+  targetTotalCents    BigInt?   @map("target_total_cents")
+  savingsAccountId    String?   @map("savings_account_id") @db.Uuid
+  deadline            DateTime? @db.Date
+  priority            Int       @default(2)
+  status              String    @default("ACTIVE")
+  isDefault           Boolean   @default(false) @map("is_default")
   isActive            Boolean  @default(true) @map("is_active")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -332,4 +361,70 @@ model SavingsRecord {
   @@index([userId, cycleId])
   @@index([userId, goalId])
   @@map("savings_records")
+}
+
+model BudgetAdjustment {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  cycleId         String   @map("cycle_id") @db.Uuid
+  fromCategoryId  String   @map("from_category_id") @db.Uuid
+  toCategoryId    String   @map("to_category_id") @db.Uuid
+  amountCents     BigInt   @map("amount_cents")
+  reason          String   @default("")
+  fromBeforeCents BigInt   @map("from_before_cents")
+  fromAfterCents  BigInt   @map("from_after_cents")
+  toBeforeCents   BigInt   @map("to_before_cents")
+  toAfterCents    BigInt   @map("to_after_cents")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle        BudgetCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  fromCategory Category    @relation("AdjFromCategory", fields: [fromCategoryId], references: [id], onDelete: Restrict)
+  toCategory   Category    @relation("AdjToCategory", fields: [toCategoryId], references: [id], onDelete: Restrict)
+
+  @@index([userId, cycleId])
+  @@map("budget_adjustments")
+}
+
+model FundReservation {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  cycleId     String            @map("cycle_id") @db.Uuid
+  name        String
+  purpose     String            @default("")
+  amountCents BigInt            @map("amount_cents")
+  status      ReservationStatus @default(ACTIVE)
+  cancelledAt DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycle BudgetCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([userId, cycleId])
+  @@map("fund_reservations")
+}
+
+model RecurringTemplate {
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  name        String
+  type        TransactionType @default(EXPENSE)
+  amountCents BigInt          @map("amount_cents")
+  categoryId  String?         @map("category_id") @db.Uuid
+  accountId   String          @map("account_id") @db.Uuid
+  toAccountId String?         @map("to_account_id") @db.Uuid
+  dayOfMonth  Int             @default(1) @map("day_of_month")
+  note        String          @default("")
+  isActive    Boolean         @default(true) @map("is_active")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  account   Account   @relation("TplAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount Account?  @relation("TplToAccount", fields: [toAccountId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isActive])
+  @@map("recurring_templates")
 }

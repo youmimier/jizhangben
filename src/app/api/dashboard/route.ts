@@ -65,10 +65,14 @@ export async function GET(request: Request) {
     categoryId: t.categoryId,
     categoryName: t.category?.name ?? null,
     categoryColor: t.category?.color ?? null,
+    categoryGroup: t.category?.group ?? null,
     accountId: t.accountId,
     accountName: t.account.name,
     toAccountId: t.toAccountId,
     toAccountName: t.toAccount?.name ?? null,
+    toAccountIsLiability: t.toAccount
+      ? t.toAccount.isLiability || t.toAccount.type === 'CREDIT' || t.toAccount.type === 'LOAN'
+      : false,
     date: utcDateToDateKey(t.date),
     occurredAt: t.occurredAt.toISOString(),
     note: t.note,

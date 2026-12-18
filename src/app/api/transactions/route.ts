@@ -55,10 +55,14 @@ export async function GET(request: Request) {
       categoryId: t.categoryId,
       categoryName: t.category?.name ?? null,
       categoryColor: t.category?.color ?? null,
+      categoryGroup: t.category?.group ?? null,
       accountId: t.accountId,
       accountName: t.account.name,
       toAccountId: t.toAccountId,
       toAccountName: t.toAccount?.name ?? null,
+      toAccountIsLiability: t.toAccount
+        ? t.toAccount.isLiability || t.toAccount.type === 'CREDIT' || t.toAccount.type === 'LOAN'
+        : false,
       date: utcDateToDateKey(t.date),
       occurredAt: t.occurredAt.toISOString(),
       note: t.note,
@@ -101,6 +105,29 @@ export async function POST(request: Request) {
       const cat = await prisma.category.findFirst({ where: { id: d.categoryId, userId: user.id } })
       if (!cat) {
         return NextResponse.json({ error: '分类不存在' }, { status: 404 })
+      }
+    }
+
+    // 退款累计金额约束（PRD 1.1 第 14 & 16 节：退款超过原消费金额必须拒绝）
+    if (d.type === 'REFUND' && d.refundOfId) {
+      const orig = await prisma.transaction.findFirst({
+        where: { id: d.refundOfId, userId: user.id, type: 'EXPENSE' },
+      })
+      if (!orig) {
+        return NextResponse.json({ error: '关联的原消费记录不存在' }, { status: 404 })
+      }
+      const existingRefunds = await prisma.transaction.findMany({
+        where: { userId: user.id, type: 'REFUND', refundOfId: orig.id },
+        select: { amountCents: true },
+      })
+      const alreadyRefunded = existingRefunds.reduce((s, r) => s + toNumberCents(r.amountCents), 0)
+      const origAmount = toNumberCents(orig.amountCents)
+      if (alreadyRefunded + d.amountCents > origAmount) {
+        const remaining = Math.max(0, origAmount - alreadyRefunded)
+        return NextResponse.json(
+          { error: `退款累计金额不能超过原消费金额，当前最多还可退 ¥${(remaining / 100).toFixed(2)}` },
+          { status: 400 },
+        )
       }
     }
 
