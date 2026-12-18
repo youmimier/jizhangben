@@ -23,19 +23,34 @@ export async function GET(request: Request) {
 
   const snapshot = await loadCycleSnapshot(user.id, cycleId)
 
-  // 1. 每日消费趋势（覆盖当前工资周期每一天）
+  // 1. 每日消费趋势 + 累计支出燃尽曲线（覆盖当前工资周期每一天）
   const start = dayjs(snapshot.cycle.startDate)
   const end = dayjs(snapshot.cycle.endDate)
-  const dailyTrend: Array<{ date: string; label: string; expenseYuan: number; expenseCents: number }> = []
+  const totalBudgetYuan = Number((snapshot.summary.totalPlannedBudgetCents / 100).toFixed(2))
+  const totalCycleDays = Math.max(1, end.diff(start, 'day') + 1)
+  const dailyTrend: Array<{
+    date: string
+    label: string
+    expenseYuan: number
+    expenseCents: number
+    cumulativeYuan: number
+    paceBudgetYuan: number
+  }> = []
   let cursor = start
+  let runningExpenseCents = 0
+  let dayIndex = 0
   while (!cursor.isAfter(end)) {
+    dayIndex += 1
     const key = cursor.format('YYYY-MM-DD')
     const cents = snapshot.cycleDailyExpenses[key] ?? 0
+    runningExpenseCents += cents
     dailyTrend.push({
       date: key,
       label: `${cursor.month() + 1}/${cursor.date()}`,
       expenseCents: cents,
       expenseYuan: Number((cents / 100).toFixed(2)),
+      cumulativeYuan: Number((runningExpenseCents / 100).toFixed(2)),
+      paceBudgetYuan: Number(((totalBudgetYuan * dayIndex) / totalCycleDays).toFixed(2)),
     })
     cursor = cursor.add(1, 'day')
   }
@@ -127,6 +142,52 @@ export async function GET(request: Request) {
     }
   })
 
+  // 6. 较上一工资周期分类消费同比（MoM）
+  const prevCycleRow = await prisma.budgetCycle.findFirst({
+    where: {
+      userId: user.id,
+      startDate: { lt: new Date(`${snapshot.cycle.startDate}T00:00:00Z`) },
+    },
+    orderBy: { startDate: 'desc' },
+  })
+  const prevCategorySpent = new Map<string, number>()
+  if (prevCycleRow) {
+    const prevTxs = await prisma.transaction.findMany({
+      where: { userId: user.id, cycleId: prevCycleRow.id },
+      select: { type: true, amountCents: true, categoryId: true },
+    })
+    for (const pt of prevTxs) {
+      if (!pt.categoryId) continue
+      const amt = toNumberCents(pt.amountCents)
+      if (pt.type === 'EXPENSE') {
+        prevCategorySpent.set(pt.categoryId, (prevCategorySpent.get(pt.categoryId) ?? 0) + amt)
+      } else if (pt.type === 'REFUND') {
+        prevCategorySpent.set(pt.categoryId, Math.max(0, (prevCategorySpent.get(pt.categoryId) ?? 0) - amt))
+      }
+    }
+  }
+
+  const categoryMoM = prevCycleRow
+    ? snapshot.summary.categoryProgress
+        .map((c) => {
+          const prevCents = prevCategorySpent.get(c.categoryId) ?? 0
+          const deltaCents = c.actualSpentCents - prevCents
+          const deltaPercent =
+            prevCents > 0 ? Math.round((deltaCents / prevCents) * 100) : c.actualSpentCents > 0 ? 100 : 0
+          return {
+            categoryId: c.categoryId,
+            name: c.categoryName,
+            color: c.categoryColor,
+            currentCents: c.actualSpentCents,
+            prevCents,
+            deltaCents,
+            deltaPercent,
+          }
+        })
+        .filter((x) => x.currentCents > 0 || x.prevCents > 0)
+        .sort((a, b) => Math.abs(b.deltaCents) - Math.abs(a.deltaCents))
+    : []
+
   return NextResponse.json({
     cycle: snapshot.cycle,
     cycles: recentCycles.map(serializeCycle),
@@ -135,5 +196,7 @@ export async function GET(request: Request) {
     categoryBreakdown,
     budgetUsage,
     cycleComparison,
+    prevCycleLabel: prevCycleRow ? serializeCycle(prevCycleRow).displayRange : null,
+    categoryMoM,
   })
 }

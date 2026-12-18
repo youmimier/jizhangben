@@ -115,6 +115,7 @@ export async function GET() {
           forecastMode: settings.forecastMode,
           heatMidRatio: settings.heatMidRatio,
           heatHighRatio: settings.heatHighRatio,
+          safetyLineCents: toNumberCents(settings.safetyLineCents),
         }
       : null,
     accounts: accounts.map((a) => ({
@@ -204,6 +205,7 @@ export async function PATCH(request: Request) {
       ...(d.forecastMode !== undefined ? { forecastMode: d.forecastMode } : {}),
       ...(d.heatMidRatio !== undefined ? { heatMidRatio: d.heatMidRatio } : {}),
       ...(d.heatHighRatio !== undefined ? { heatHighRatio: d.heatHighRatio } : {}),
+      ...(d.safetyLineCents !== undefined ? { safetyLineCents: BigInt(d.safetyLineCents) } : {}),
     },
     create: {
       userId: user.id,
@@ -217,6 +219,7 @@ export async function PATCH(request: Request) {
       forecastMode: d.forecastMode ?? 'conservative',
       heatMidRatio: d.heatMidRatio ?? 1.2,
       heatHighRatio: d.heatHighRatio ?? 2.0,
+      safetyLineCents: BigInt(d.safetyLineCents ?? 50000),
     },
   })
 
@@ -232,6 +235,7 @@ export async function PATCH(request: Request) {
       forecastMode: updated.forecastMode,
       heatMidRatio: updated.heatMidRatio,
       heatHighRatio: updated.heatHighRatio,
+      safetyLineCents: toNumberCents(updated.safetyLineCents),
     },
   })
 }

@@ -59,7 +59,13 @@ try {
   await page.waitForSelector('div[role="dialog"][aria-label="确认工资到账"]', { state: 'detached' })
   await page.waitForTimeout(400)
 
-  // 3. 快速记账（测试算式 `95+25` = ¥120）
+  // 3. 一句话智能速记（测试自然语言 + 算式 "星巴克拿铁 20+18" = ¥38）
+  await page.fill('input[aria-label="一句话智能记账"]', '星巴克拿铁 20+18')
+  await page.waitForSelector('section[aria-label="一句话速记"] button:has-text("确认入账")')
+  await page.click('section[aria-label="一句话速记"] button:has-text("确认入账")')
+  await page.waitForTimeout(400)
+
+  // 3.2 快速记账弹窗（测试算式 `95+25` = ¥120）
   await page.click('button:has-text("新增支出")')
   await page.waitForSelector('div[role="dialog"][aria-label="快速记账"]')
   await page.fill('input[aria-label="金额"]', '95+25')

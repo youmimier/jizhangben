@@ -106,6 +106,7 @@ export default function SettingsPage() {
   const [forecastMode, setForecastMode] = useState<'conservative' | 'trend'>('conservative')
   const [heatMidRatio, setHeatMidRatio] = useState('1.2')
   const [heatHighRatio, setHeatHighRatio] = useState('2.0')
+  const [safetyLineYuan, setSafetyLineYuan] = useState('500.00')
 
   // 新增分类
   const [newCatName, setNewCatName] = useState('')
@@ -171,6 +172,7 @@ export default function SettingsPage() {
     setForecastMode(data.settings.forecastMode === 'trend' ? 'trend' : 'conservative')
     setHeatMidRatio(String(data.settings.heatMidRatio ?? 1.2))
     setHeatHighRatio(String(data.settings.heatHighRatio ?? 2.0))
+    setSafetyLineYuan(centsToYuanString(data.settings.safetyLineCents ?? 50000))
     if (!newBillCatId && data.categories.length) {
       const firstExp = data.categories.find((c) => c.type === 'EXPENSE')
       if (firstExp) {
@@ -214,6 +216,7 @@ export default function SettingsPage() {
           forecastMode,
           heatMidRatio: mid,
           heatHighRatio: high,
+          safetyLineCents: yuanToCents(safetyLineYuan || '0'),
         }),
       })
       setTheme(themeVal)
@@ -1016,9 +1019,22 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--pocket-muted)]">资金安全线 (CNY)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={safetyLineYuan}
+                  onChange={(e) => setSafetyLineYuan(e.target.value)}
+                  aria-label="资金安全线金额"
+                  className="w-full rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-subtle)] px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-2 flex flex-wrap items-end justify-between gap-2">
                 <p className="text-xs text-[var(--pocket-muted)]">
-                  基础参数修改仅作用于未来新建工资周期，历史周期独立保存不被篡改
+                  低于安全线时首页资金决策中心将自动提醒；基础参数修改仅作用于未来新周期
                 </p>
                 <button
                   type="submit"

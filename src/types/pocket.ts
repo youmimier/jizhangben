@@ -21,6 +21,7 @@ export interface PocketSettings {
   forecastMode: 'conservative' | 'trend' | string
   heatMidRatio: number
   heatHighRatio: number
+  safetyLineCents: number
 }
 
 export interface CycleDTO {
@@ -259,7 +260,14 @@ export interface AnalyticsPayload {
   cycle: CycleDTO
   cycles: CycleDTO[]
   summary: CycleSummaryDTO
-  dailyTrend: Array<{ date: string; label: string; expenseCents: number; expenseYuan: number }>
+  dailyTrend: Array<{
+    date: string
+    label: string
+    expenseCents: number
+    expenseYuan: number
+    cumulativeYuan: number
+    paceBudgetYuan: number
+  }>
   categoryBreakdown: Array<{
     categoryId: string
     name: string
@@ -295,5 +303,15 @@ export interface AnalyticsPayload {
     cumulativeSavingsCents: number
     cumulativeSavingsYuan: number
     plannedSavingsYuan: number
+  }>
+  prevCycleLabel?: string | null
+  categoryMoM?: Array<{
+    categoryId: string
+    name: string
+    color: string
+    currentCents: number
+    prevCents: number
+    deltaCents: number
+    deltaPercent: number
   }>
 }

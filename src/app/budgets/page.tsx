@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   BookmarkCheck,
   Check,
+  Copy,
   Flame,
   Pencil,
   PiggyBank,
@@ -294,6 +295,26 @@ export default function BudgetsPage() {
     }
   }
 
+  async function copyPreviousCycleBudgets() {
+    if (!data?.cycle) return
+    setBusy(true)
+    try {
+      const res = await apiFetch<{ copiedCount: number; sourceLabel: string }>(
+        '/api/budgets/copy-previous',
+        {
+          method: 'POST',
+          body: JSON.stringify({ cycleId: data.cycle.id }),
+        },
+      )
+      await invalidateAll()
+      showToast(`已从 ${res.sourceLabel} 周期复制 ${res.copiedCount} 项分类预算与储蓄计划`)
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '复制失败', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function syncBillTemplatesToCycle() {
     if (!data?.cycle) return
     setBusy(true)
@@ -560,7 +581,16 @@ export default function BudgetsPage() {
                 {(data.summary.plannedSavingsRate * 100).toFixed(1)}%
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void copyPreviousCycleBudgets()}
+                className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--pocket-border)] bg-[var(--pocket-surface)] px-3 py-2 text-xs font-medium text-[var(--pocket-muted)] transition hover:bg-[var(--pocket-subtle)] hover:text-[var(--pocket-text)]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                复制上周期预算
+              </button>
               <button
                 type="button"
                 onClick={openAdjustModal}

@@ -2,10 +2,22 @@
 
 import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, CalendarDays, Copy, Download, RotateCcw, Search, X } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowDownWideNarrow,
+  CalendarDays,
+  CheckSquare,
+  Copy,
+  Download,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
-import { apiFetch } from '@/lib/api'
+import { CsvImportModal } from '@/components/CsvImportModal'
+import { apiFetch, ApiError } from '@/lib/api'
 import { formatCNY } from '@/lib/money'
 import { usePocketStore } from '@/store/usePocketStore'
 import type { DashboardPayload, TransactionDTO } from '@/types/pocket'
@@ -20,9 +32,11 @@ const TYPE_OPTIONS = [
 ]
 
 export default function TransactionsPage() {
+  const queryClient = useQueryClient()
   const activeCycleId = usePocketStore((s) => s.activeCycleId)
   const openEditTransaction = usePocketStore((s) => s.openEditTransaction)
   const openQuickRecord = usePocketStore((s) => s.openQuickRecord)
+  const showToast = usePocketStore((s) => s.showToast)
 
   const [scope, setScope] = useState<'cycle' | 'all'>('cycle')
   const [sortBy, setSortBy] = useState<'date' | 'amount'>('date')
@@ -32,6 +46,13 @@ export default function TransactionsPage() {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [keyword, setKeyword] = useState('')
+
+  // 批量管理模式 + CSV 导入弹窗
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [batchCatId, setBatchCatId] = useState('')
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
 
   const metaQuery = useQuery({
     queryKey: ['dashboard-meta', activeCycleId],
@@ -114,16 +135,73 @@ export default function TransactionsPage() {
     return [...filteredTxs].sort((a, b) => b.amountCents - a.amountCents)
   }, [filteredTxs])
 
+  function toggleSelectTx(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function runBatch(action: 'delete' | 'recategorize') {
+    const ids = [...selectedIds]
+    if (ids.length === 0) return
+    if (action === 'recategorize' && !batchCatId) {
+      showToast('请先选择目标分类', 'info')
+      return
+    }
+    setBatchBusy(true)
+    try {
+      const res = await apiFetch<{ affectedCount: number }>('/api/transactions/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          ids,
+          categoryId: action === 'recategorize' ? batchCatId : undefined,
+        }),
+      })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-meta'] }),
+        queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+      ])
+      setSelectedIds(new Set())
+      showToast(
+        action === 'delete'
+          ? `已批量删除 ${res.affectedCount} 笔账单并重算统计`
+          : `已将 ${res.affectedCount} 笔账单批量迁移分类`,
+      )
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '批量操作失败', 'error')
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   function renderTxRow(tx: TransactionDTO, rank?: number) {
     const isCardRepay = tx.type === 'TRANSFER' && tx.toAccountIsLiability
+    const isChecked = selectedIds.has(tx.id)
     return (
       <li
         key={tx.id}
-        className="flex items-center justify-between gap-3 px-5 py-3.5 transition hover:bg-[var(--pocket-subtle)]/60"
+        className={`flex items-center justify-between gap-3 px-5 py-3.5 transition hover:bg-[var(--pocket-subtle)]/60 ${
+          isChecked ? 'bg-[#183B2D]/[0.05] dark:bg-[#2F9B72]/[0.12]' : ''
+        }`}
       >
+        {batchMode && (
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onChange={() => toggleSelectTx(tx.id)}
+            aria-label={`选择账单 ${tx.note || tx.id}`}
+            className="h-4 w-4 shrink-0 rounded"
+          />
+        )}
         <button
           type="button"
-          onClick={() => openEditTransaction(tx)}
+          onClick={() => (batchMode ? toggleSelectTx(tx.id) : openEditTransaction(tx))}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
           {rank !== undefined ? (
@@ -371,7 +449,7 @@ export default function TransactionsPage() {
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -382,6 +460,29 @@ export default function TransactionsPage() {
                   重置筛选
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchMode((b) => !b)
+                  setSelectedIds(new Set())
+                }}
+                className={`inline-flex items-center gap-1 rounded-[8px] border px-3 py-1 text-xs font-medium transition ${
+                  batchMode
+                    ? 'border-[#183B2D] bg-[#183B2D] text-white dark:border-[#2F9B72] dark:bg-[#2F9B72]'
+                    : 'border-[var(--pocket-border)] text-[var(--pocket-text)] hover:bg-[var(--pocket-subtle)]'
+                }`}
+              >
+                <CheckSquare className="h-3 w-3" />
+                {batchMode ? '退出批量' : '批量管理'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--pocket-border)] px-3 py-1 text-xs font-medium text-[var(--pocket-text)] transition hover:bg-[var(--pocket-subtle)]"
+              >
+                <Upload className="h-3 w-3" />
+                导入 CSV
+              </button>
               <a
                 href={
                   scope === 'cycle' && (activeCycleId || metaQuery.data?.cycle?.id)
@@ -398,6 +499,64 @@ export default function TransactionsPage() {
             </div>
           </div>
         </div>
+
+        {/* 批量操作条 */}
+        {batchMode && (
+          <div className="pocket-card flex flex-wrap items-center justify-between gap-2 border-[#183B2D]/30 bg-[#183B2D]/[0.04] px-4 py-2.5 text-xs dark:bg-[#2F9B72]/10">
+            <div className="flex items-center gap-3">
+              <span className="font-semibold text-[var(--pocket-text)]">
+                已选择 {selectedIds.size} 笔账单
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIds(
+                    selectedIds.size === filteredTxs.length
+                      ? new Set()
+                      : new Set(filteredTxs.map((t) => t.id)),
+                  )
+                }
+                className="text-[#183B2D] hover:underline dark:text-[#45B88B]"
+              >
+                {selectedIds.size === filteredTxs.length ? '取消全选' : '全选当前列表'}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={batchCatId}
+                onChange={(e) => setBatchCatId(e.target.value)}
+                aria-label="批量目标分类"
+                className="rounded-[8px] border border-[var(--pocket-border)] bg-[var(--pocket-surface)] px-2.5 py-1 text-xs"
+              >
+                <option value="">选择目标分类…</option>
+                {(metaQuery.data?.categories ?? [])
+                  .filter((c) => c.isActive)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}（{c.type === 'INCOME' ? '收入' : '支出'}）
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={batchBusy || selectedIds.size === 0 || !batchCatId}
+                onClick={() => void runBatch('recategorize')}
+                className="rounded-[8px] bg-[#183B2D] px-3 py-1 font-semibold text-white disabled:opacity-40 dark:bg-[#2F9B72]"
+              >
+                批量改分类
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy || selectedIds.size === 0}
+                onClick={() => void runBatch('delete')}
+                className="inline-flex items-center gap-1 rounded-[8px] bg-[#D96B70] px-3 py-1 font-semibold text-white disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                批量删除
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 实时筛选汇总条 */}
         <section
@@ -489,6 +648,13 @@ export default function TransactionsPage() {
           </div>
         )}
       </div>
+
+      <CsvImportModal
+        open={importOpen}
+        accounts={metaQuery.data?.accounts ?? []}
+        categories={metaQuery.data?.categories ?? []}
+        onClose={() => setImportOpen(false)}
+      />
     </AppShell>
   )
 }

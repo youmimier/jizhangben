@@ -253,6 +253,7 @@ export async function loadCycleSnapshot(userId: string, cycleId?: string | null,
           forecastMode: settings.forecastMode,
           heatMidRatio: settings.heatMidRatio,
           heatHighRatio: settings.heatHighRatio,
+          safetyLineCents: toNumberCents(settings.safetyLineCents),
         }
       : null,
     incomePlan: incomePlan

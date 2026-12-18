@@ -20,6 +20,7 @@ import {
 import { AppShell } from '@/components/AppShell'
 import { CalendarBoard } from '@/components/CalendarBoard'
 import { DayDrawer } from '@/components/DayDrawer'
+import { SmartQuickBar } from '@/components/SmartQuickBar'
 import { apiFetch, ApiError } from '@/lib/api'
 import { centsToYuanString, formatCNY, yuanToCents } from '@/lib/money'
 import { usePocketStore } from '@/store/usePocketStore'
@@ -254,6 +255,28 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
+                {/* 资金安全线状态提示 */}
+                {data.settings && data.settings.safetyLineCents > 0 && (() => {
+                  const diff = data.summary.disposableBalanceCents - data.settings.safetyLineCents
+                  const safe = diff >= 0
+                  return (
+                    <div
+                      className={`relative mt-3 flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-[11px] tabular-nums ${
+                        safe ? 'bg-[#2F9B72]/22 text-[#A7F0D0]' : 'bg-[#D96B70]/25 text-[#FAD0D2]'
+                      }`}
+                    >
+                      <span>
+                        资金安全线 {formatCNY(data.settings.safetyLineCents, { compact: true })}
+                      </span>
+                      <strong className="font-semibold">
+                        {safe
+                          ? `高于安全线 +${formatCNY(diff, { compact: true })}`
+                          : `低于安全线 ${formatCNY(Math.abs(diff), { compact: true })}`}
+                      </strong>
+                    </div>
+                  )
+                })()}
+
                 {/* 底部资产速览 + 快捷记账 */}
                 <div className="relative mt-4 flex items-center justify-between border-t border-white/12 pt-3 text-xs">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-white/75 tabular-nums">
@@ -455,6 +478,13 @@ export default function DashboardPage() {
               </div>
             )}
           </section>
+
+          {/* 一句话智能解析 + 语音速记栏（Pocket 1.2） */}
+          <SmartQuickBar
+            accounts={data.accounts}
+            categories={data.categories}
+            selectedDate={selectedDate}
+          />
 
           {/* 第三层：消费大日历 1.1 */}
           <CalendarBoard

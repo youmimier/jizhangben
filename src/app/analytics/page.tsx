@@ -18,7 +18,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ClipboardCheck, Copy, Sparkles } from 'lucide-react'
+import { ClipboardCheck, Copy, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
 import { apiFetch } from '@/lib/api'
 import { formatCNY } from '@/lib/money'
@@ -350,47 +350,146 @@ export default function AnalyticsPage() {
               </div>
             </section>
 
-            {/* 1. 每日消费趋势 */}
-            <section className="pocket-card-lg p-5 shadow-xs">
-              <div className="mb-4">
-                <h2 className="text-base font-semibold text-[var(--pocket-text)]">每日消费趋势</h2>
-                <p className="text-xs text-[var(--pocket-muted)]">
-                  {data.cycle.displayRange} 期间每日有效支出（CNY）
-                  {insights.avgActiveSpendCents > 0
-                    ? ` · 虚线为消费日均 ${formatCNY(insights.avgActiveSpendCents)}`
-                    : ''}
-                </p>
-              </div>
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.dailyTrend} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: axisColor }} interval="preserveStartEnd" />
-                    <YAxis tick={{ fontSize: 11, fill: axisColor }} />
-                    <Tooltip
-                      formatter={(val: number) => [`¥${val.toFixed(2)}`, '当日有效支出']}
-                      contentStyle={tooltipStyle}
-                      cursor={{ fill: isDark ? 'rgba(237,241,238,0.05)' : 'rgba(24,59,45,0.05)' }}
-                    />
-                    {insights.avgActiveSpendYuan > 0 && (
-                      <ReferenceLine
-                        y={insights.avgActiveSpendYuan}
-                        stroke="#D8A64C"
+            {/* 1. 每日消费趋势 + 累计消耗 vs 预算节奏曲线 */}
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="pocket-card-lg p-5 shadow-xs">
+                <div className="mb-4">
+                  <h2 className="text-base font-semibold text-[var(--pocket-text)]">每日消费趋势</h2>
+                  <p className="text-xs text-[var(--pocket-muted)]">
+                    {data.cycle.displayRange} 期间每日有效支出（CNY）
+                    {insights.avgActiveSpendCents > 0
+                      ? ` · 虚线为消费日均 ${formatCNY(insights.avgActiveSpendCents)}`
+                      : ''}
+                  </p>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={data.dailyTrend} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: axisColor }} interval="preserveStartEnd" />
+                      <YAxis tick={{ fontSize: 11, fill: axisColor }} />
+                      <Tooltip
+                        formatter={(val: number) => [`¥${val.toFixed(2)}`, '当日有效支出']}
+                        contentStyle={tooltipStyle}
+                        cursor={{ fill: isDark ? 'rgba(237,241,238,0.05)' : 'rgba(24,59,45,0.05)' }}
+                      />
+                      {insights.avgActiveSpendYuan > 0 && (
+                        <ReferenceLine
+                          y={insights.avgActiveSpendYuan}
+                          stroke="#D8A64C"
+                          strokeDasharray="4 4"
+                          strokeWidth={1.5}
+                        />
+                      )}
+                      <Bar
+                        dataKey="expenseYuan"
+                        name="当日支出"
+                        fill={isDark ? '#45B88B' : '#183B2D'}
+                        radius={[5, 5, 0, 0]}
+                        maxBarSize={24}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </section>
+
+              <section className="pocket-card-lg p-5 shadow-xs">
+                <div className="mb-4">
+                  <h2 className="text-base font-semibold text-[var(--pocket-text)]">累计支出 vs 预算节奏</h2>
+                  <p className="text-xs text-[var(--pocket-muted)]">
+                    实际累计支出线位于预算参考线下方代表控费稳健（总预算{' '}
+                    {formatCNY(data.summary.totalPlannedBudgetCents, { compact: true })}）
+                  </p>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={data.dailyTrend} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: axisColor }} interval="preserveStartEnd" />
+                      <YAxis tick={{ fontSize: 11, fill: axisColor }} />
+                      <Tooltip
+                        formatter={(val: number) => `¥${val.toFixed(2)}`}
+                        contentStyle={tooltipStyle}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12 }} />
+                      <Line
+                        type="monotone"
+                        dataKey="paceBudgetYuan"
+                        name="匀速预算参考线"
+                        stroke="#8B918D"
                         strokeDasharray="4 4"
                         strokeWidth={1.5}
+                        dot={false}
                       />
-                    )}
-                    <Bar
-                      dataKey="expenseYuan"
-                      name="当日支出"
-                      fill={isDark ? '#45B88B' : '#183B2D'}
-                      radius={[5, 5, 0, 0]}
-                      maxBarSize={24}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </section>
+                      <Line
+                        type="monotone"
+                        dataKey="cumulativeYuan"
+                        name="实际累计支出"
+                        stroke={data.summary.remainingBudgetCents < 0 ? '#D96B70' : '#2F9B72'}
+                        strokeWidth={2.5}
+                        dot={false}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </section>
+            </div>
+
+            {/* 较上周期分类同比变化（MoM） */}
+            {data.categoryMoM && data.categoryMoM.length > 0 && (
+              <section aria-label="较上周期分类同比" className="pocket-card-lg p-5 shadow-xs">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--pocket-text)]">较上周期分类消费变化</h2>
+                    <p className="text-xs text-[var(--pocket-muted)]">
+                      对比上一工资周期（{data.prevCycleLabel}），一眼看出哪些消费在上涨或收紧
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {data.categoryMoM.map((item) => {
+                    const up = item.deltaCents > 0
+                    const same = item.deltaCents === 0
+                    return (
+                      <div
+                        key={item.categoryId}
+                        className="flex items-center justify-between rounded-[12px] bg-[var(--pocket-subtle)] px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-semibold text-[var(--pocket-text)]">
+                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
+                            <span className="truncate">{item.name}</span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[var(--pocket-muted)] tabular-nums">
+                            本周期 {formatCNY(item.currentCents, { compact: true })} · 上周期{' '}
+                            {formatCNY(item.prevCents, { compact: true })}
+                          </p>
+                        </div>
+                        <div
+                          className={`inline-flex shrink-0 items-center gap-0.5 rounded-[8px] px-2 py-1 text-[11px] font-semibold tabular-nums ${
+                            same
+                              ? 'bg-[var(--pocket-surface)] text-[var(--pocket-muted)]'
+                              : up
+                                ? 'bg-[#D96B70]/14 text-[#C15257] dark:text-[#E38186]'
+                                : 'bg-[#2F9B72]/14 text-[#2F9B72]'
+                          }`}
+                        >
+                          {!same &&
+                            (up ? (
+                              <TrendingUp className="h-3 w-3" />
+                            ) : (
+                              <TrendingDown className="h-3 w-3" />
+                            ))}
+                          {up ? '+' : ''}
+                          {formatCNY(item.deltaCents, { compact: true })}
+                          {item.prevCents > 0 ? ` (${up ? '+' : ''}${item.deltaPercent}%)` : ''}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
 
             <div className="grid gap-5 lg:grid-cols-2">
               {/* 2. 分类消费占比 */}

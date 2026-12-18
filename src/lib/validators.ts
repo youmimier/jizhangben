@@ -147,6 +147,7 @@ export const updateSettingsSchema = z.object({
   forecastMode: z.enum(['conservative', 'trend']).optional(),
   heatMidRatio: z.number().min(0.5).max(3).optional(),
   heatHighRatio: z.number().min(1).max(5).optional(),
+  safetyLineCents: z.number().int().nonnegative().optional(),
 })
 
 export const createCategorySchema = z.object({
